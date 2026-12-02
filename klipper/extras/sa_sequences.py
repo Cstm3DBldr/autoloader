@@ -665,6 +665,11 @@ class SASequences:
         gcmd.respond_info(
             "SA: Filament parked on path %d. "
             "Run SA_LOAD TOOL=%d to load." % (path, path))
+        if owner._toolhead_only(path):
+            gcmd.respond_info(
+                "SA: Path %d's toolhead sensor reads filament ahead of it — a "
+                "piece left in the toolhead or a stuck sensor. SA_LOAD TOOL=%d "
+                "force-clears it with this filament." % (path, path))
         return True
 
     # ═══════════════════════════════════════════════════════════════════════════
@@ -1414,6 +1419,7 @@ class SASequences:
           entry only            → park at encoder → blast → approach → heat → fill+purge
           entry + extruder      → wiggle verify → retract past extruder → heat → fill+purge
           entry + extruder + th → wiggle toolhead → heat → purge only
+          entry + th, no extr.  → force clear (recover): push the remnant out
           empty / broken        → abort with message
         """
         owner  = self.owner
@@ -1448,6 +1454,36 @@ class SASequences:
             gcmd.respond_info(
                 "SA: ERROR — extruder/toolhead sensor active without entry on path %d. "
                 "Possible broken filament piece in tube." % path)
+            return
+
+        # ══════════════════════════════════════════════════════════════════════
+        # Branch D: ENTRY + TOOLHEAD, extruder clear — force clear
+        # ══════════════════════════════════════════════════════════════════════
+        # Continuous filament cannot read on the toolhead sensor with the
+        # extruder sensor (upstream of it) clear, so the toolhead holds
+        # something that is not this filament: a broken piece, an old tip, a
+        # string -- or the ball sensor is stuck. This used to match no branch:
+        # it fell through to the nozzle stage, heated to the NEW material's
+        # temperature, seated the gear and stopped on the remnant check
+        # without the filament ever leaving the gate (T0, 2026-12-02, PLA
+        # behind an ASA remnant, twice). Mike: "this is a use case for the
+        # force clear code ... this will be used to clear broken filament".
+        # So the load runs SA_RECOVER's push-through: the new filament to the
+        # extruder sensor in watched pieces, past the gears by distance, and
+        # the column purged out at the hotter of the two materials. A stuck
+        # sensor costs nothing extra -- the same steps are an ordinary load.
+        # Before pre-flight because recover() homes, picks the tool and moves
+        # the selector itself, and refuses on temperature before any of it.
+        if has_entry and not has_extruder and has_toolhead and \
+                owner._extruder_sensor_names[path]:
+            gcmd.respond_info(
+                "SA: The toolhead sensor on path %d reads filament but the "
+                "extruder sensor does not, so it is not this filament: a "
+                "piece left in the toolhead, or a stuck sensor. Force "
+                "clearing — the new filament goes to the gears and pushes it "
+                "out through the nozzle." % path)
+            if self.recover(gcmd, path):
+                self._finish_load(gcmd, path, self._is_printing())
             return
 
         # ── Pre-flight ────────────────────────────────────────────────────────
@@ -1663,7 +1699,11 @@ class SASequences:
         # ══════════════════════════════════════════════════════════════════════
         if not self._load_into_nozzle(gcmd, path, is_printing):
             return
+        self._finish_load(gcmd, path, is_printing)
 
+    def _finish_load(self, gcmd, path, is_printing):
+        """The end of every load that went in: LEDs, then the purge dialog."""
+        owner = self.owner
         # Refresh this toolhead's status LEDs now that it's loaded —
         # _SA_LED_FROM_STATE picks ACTIVE/PARKED/UNLOADED based on
         # whether this path is currently mounted, has a color set, etc.
@@ -2566,8 +2606,14 @@ class SASequences:
         fragment or a long string sitting at the toolhead with the main
         filament withdrawn behind it.
 
-        Deliberately explicit, never automatic. It heats a nozzle and pushes
-        material of uncertain identity through it.
+        Never triggered off a sensor edge -- it heats a nozzle and pushes
+        material of uncertain identity through it. It was SA_RECOVER only
+        until 2026-12-02, when Mike made SA_LOAD run it in this sensor state
+        ("this is a use case for the force clear code"): asking to load is
+        consent enough, and refusing left the new filament at the gate.
+
+        True when the path ends loaded on all three sensors, False when it
+        stopped (the reason already said, the heater off).
         """
         owner = self.owner
 
@@ -2593,7 +2639,7 @@ class SASequences:
                 "SA RECOVER: path %d shows nothing at the extruder or toolhead "
                 "sensor, so there is no remnant to push out. Nothing to do."
                 % path)
-            return
+            return False
 
         # Temperature is the one thing this must not guess. RECOVERY.md: too
         # cold jams the head and grinds a flat onto the new filament; too hot
@@ -2611,18 +2657,49 @@ class SASequences:
                 prof_temp = float(owner.path_load_temps[path])
             except Exception:
                 prof_temp = 0.0
+        # The remnant is most likely the material that was on this path
+        # before -- the profile a wipe stashed when that spool came out. On
+        # 2026-12-02 T0 held an ASA remnant under a PLA profile, and PLA's
+        # 205C cannot move ASA (Mike: "not enough for the previously load ASA
+        # to be cleared"). RECOVERY.md wanted the stash confirmed first; it is
+        # used here without asking because it can only RAISE the temperature,
+        # and hotter is the direction that doc calls safe.
+        stash = owner._stashed_profiles.get(path) or {}
+        try:
+            stash_temp = float(stash.get('load_temp') or 0.0)
+        except (TypeError, ValueError):
+            stash_temp = 0.0
+        known = max(prof_temp, stash_temp)
         if temp is None:
-            if prof_temp <= 0:
+            if known <= 0:
                 raise gcmd.error(
-                    "SA RECOVER: path %d has no filament profile, so nothing "
-                    "here knows what the remnant is. Pass TEMP= with the "
-                    "HIGHER of the old and new materials' temperatures -- this "
-                    "routine will not pick one for you." % path)
-            temp = prof_temp
-        temp = max(temp, prof_temp)
+                    "SA RECOVER: path %d has no filament profile and no "
+                    "cleared one, so nothing here knows what the remnant is. "
+                    "Pass TEMP= with the HIGHER of the old and new materials' "
+                    "temperatures -- this routine will not pick one for you."
+                    % path)
+            temp = known
+        asked = temp
+        temp = max(temp, known)
+        why = []
+        if prof_temp > 0:
+            why.append("%.0f°C for this path's %s" % (
+                prof_temp, owner.path_materials[path] or "profile"))
+        if stash_temp > 0:
+            why.append("%.0f°C for %s, the last profile cleared from it" % (
+                stash_temp, owner._profile_label(stash)))
+        if asked > known:
+            reason = " — as asked, above what the profiles say"
+        elif len(why) > 1:
+            reason = " — the hotter of " + " and ".join(why)
+        elif why:
+            reason = " — " + why[0]
+        else:
+            reason = ""
         gcmd.respond_info(
-            "SA RECOVER: heating to %.0f°C. Push the remnant out with the roll "
-            "behind it, then purge until the colour runs clean." % temp)
+            "SA RECOVER: heating to %.0f°C%s. Push the remnant out with the "
+            "roll behind it, then purge until the colour runs clean."
+            % (temp, reason))
 
         if not self._is_homed():
             gcmd.respond_info("SA RECOVER: printer not homed — running G28...")
@@ -2641,10 +2718,15 @@ class SASequences:
         if not owner._extruder_sensor_active(path):
             motion.servo_engage()
             if not self._engage_check(gcmd, path):
+                # The heater was set above, so turn it back off -- every
+                # other early stop here does.
+                owner.gcode.run_script_from_command(
+                    "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
+                    % extruder_name)
                 gcmd.respond_info(
                     "SA RECOVER: could not confirm grip on path %d — aborted "
-                    "before heating anything through." % path)
-                return
+                    "before pushing anything; heater off." % path)
+                return False
             # NOT _blast_and_approach. That one computes its blast as
             # `bowden * 0.98 - encoder`, which is only a distance-to-go if the
             # filament started parked at the gear. Here it did not: the path
@@ -2707,7 +2789,7 @@ class SASequences:
                     owner.gcode.run_script_from_command(
                         "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
                         % extruder_name)
-                    return
+                    return False
             if not owner._extruder_sensor_active(path):
                 gcmd.respond_info(
                     "SA RECOVER: creeping to the extruder sensor at %.0fmm/s "
@@ -2731,7 +2813,7 @@ class SASequences:
                     owner.gcode.run_script_from_command(
                         "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
                         % extruder_name)
-                    return
+                    return False
             if not owner._extruder_sensor_active(path):
                 motion.servo_disengage()
                 gcmd.respond_info(
@@ -2743,7 +2825,7 @@ class SASequences:
                 owner.gcode.run_script_from_command(
                     "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
                     % extruder_name)
-                return
+                return False
             gcmd.respond_info(
                 "SA RECOVER: at the extruder sensor after %.0fmm driven "
                 "(encoder saw %.1fmm)." % (crept, abs(enc.get_distance())))
@@ -2832,15 +2914,20 @@ class SASequences:
                 "and extruder kept pushing. The new filament is not moving, so "
                 "the remnant is not passing. docs/RECOVERY.md: a remnant that "
                 "will not pass is a cold pull by hand, not more pushing. "
-                "Path %d left 'unknown'." % path)
+                "Path %d left 'unknown'; heater off." % path)
             owner.path_states[path] = 'unknown'
-            return
+            owner.gcode.run_script_from_command(
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0" % extruder_name)
+            return False
         if not th_was_on and not arrived:
             gcmd.respond_info(
                 "SA RECOVER: the new filament did not reach the toolhead "
-                "sensor on path %d after %.0fmm — aborted." % (path, fed))
+                "sensor on path %d after %.0fmm — aborted; heater off."
+                % (path, fed))
             owner.path_states[path] = 'unknown'
-            return
+            owner.gcode.run_script_from_command(
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0" % extruder_name)
+            return False
 
         # ── purge the column out ──────────────────────────────────────────
         # gear nip to tip is what has to be displaced for the old material to
@@ -2873,11 +2960,15 @@ class SASequences:
                 "SA RECOVER: path %d does NOT read loaded on all three sensors "
                 "afterwards (entry:%s extruder:%s toolhead:%s). The remnant "
                 "may still be in there. Do not keep pushing — docs/RECOVERY.md "
-                "says a remnant that will not pass is a cold pull by hand."
+                "says a remnant that will not pass is a cold pull by hand. "
+                "Heater off."
                 % (path,
                    "Y" if owner._entry_sensor_active(path) else "N",
                    "Y" if owner._extruder_sensor_active(path) else "N",
                    "Y" if owner._toolhead_sensor_active(path) else "N"))
+            owner.gcode.run_script_from_command(
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0" % extruder_name)
+        return ok
 
     def _find_at_extruder_sensor(self, gcmd, path):
         """Feed forward until the extruder sensor stops the drive, and say how

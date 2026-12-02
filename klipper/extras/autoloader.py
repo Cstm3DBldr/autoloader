@@ -1297,15 +1297,45 @@ class Autoloader:
                           % (path, self._profile_label(prof)))
 
     def _past_entry(self, path):
-        """True if the extruder or toolhead sensor reads filament."""
-        return (self._extruder_sensor_active(path)
-                or self._toolhead_sensor_active(path))
+        """True if the filament at this path's gate may be past the extruder
+        sensor -- the question a park has to ask before it feeds forward.
+
+        The extruder sensor alone answers it. The toolhead sensor is
+        downstream of it, so a toolhead reading with the extruder sensor
+        clear cannot be the filament at the gate: it is a piece left in the
+        toolhead or a stuck sensor. Counting it here made the auto-park
+        refuse a fresh PLA insert on T0 (2026-12-02) and leave it unparked
+        at the gate. Only a path with no extruder sensor falls back on the
+        toolhead one.
+        """
+        if self._extruder_sensor_names[path]:
+            return self._extruder_sensor_active(path)
+        return self._toolhead_sensor_active(path)
+
+    def _toolhead_only(self, path):
+        """True when the toolhead sensor reads filament and the extruder
+        sensor, upstream of it, does not. Continuous filament cannot do that,
+        so it is a piece left in the toolhead (broken filament, an old tip, a
+        string) or a stuck ball sensor. SA_LOAD force-clears it."""
+        return (bool(self._extruder_sensor_names[path])
+                and self._toolhead_sensor_active(path)
+                and not self._extruder_sensor_active(path))
 
     def _announce_unknown(self, path):
         """Say once what recovers a path whose filament position is unknown."""
         if path in self._unknown_announced:
             return
         self._unknown_announced.add(path)
+        if self._toolhead_only(path):
+            # Not "run SA_UNLOAD": there is nothing for an unload to pull.
+            # The filament at the gate is upstream of the extruder sensor.
+            self.gcode.respond_info(
+                "SA: T%d — its toolhead sensor reads filament but its extruder "
+                "sensor does not, so something is in the toolhead (a broken "
+                "piece, an old tip, a string) or the sensor is stuck. "
+                "SA_LOAD TOOL=%d force-clears it: the new filament pushes it "
+                "out through the nozzle." % (path, path))
+            return
         if self._toolhead_sensor_active(path):
             where = " Its filament is in the toolhead."
         elif self._extruder_sensor_active(path):
