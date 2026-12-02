@@ -34,6 +34,29 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
 ## Confirmed bugs, not yet fixed
 
+- [ ] **Mainsail's Z-offset Save goes nowhere on this printer (printer config,
+      not autoloader code; found 2026-12-02, fix awaiting Mike's go).** Every
+      print needs a +0.10-0.15 baby-step. The first layer comes from
+      `[tool_probe T0] z_offset: -1.125` in `Toolchanger/Tool-Heads/T0.cfg`
+      (PRINT_START homes Z with T0). `Z_OFFSET_APPLY_PROBE` saves to the
+      "probe" object's section, which is `[tool_probe_endstop]`: printer.cfg
+      holds `#*# [tool_probe_endstop] z_offset = -1.210`, which nothing reads
+      (autosave values skip the unused-option check). That value is -1.125
+      minus a +0.085 baby-step: a past correction that never applied.
+      *Planned:*
+      - move T0's z_offset into the autosave block at -1.225 (SAVE_CONFIG
+        refuses options also set in an included file);
+      - delete the dead entry;
+      - add a `Z_OFFSET_APPLY_PROBE` override macro that writes a T0
+        baby-step to T0's probe offset and any other tool's to its
+        `gcode_z_offset`.
+
+      The bulge when a color returns is not settled. It may be the
+      pause/resume path, since the first T0 return in that print followed a
+      paused T1 load. Test with a two-color print and no pause.
+      *Done when:* a baby-step saved from Mainsail survives a restart and the
+      next print needs none.
+
 - [ ] **The printer's software is far behind, and two updates would break
       things (checked 2026-12-02 by reading the upstream code; nothing run).**
       Klipper v0.13.0-411 (426 behind), Moonraker v0.9.3-128 (66),
