@@ -34,6 +34,34 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
 ## Confirmed bugs, not yet fixed
 
+- [ ] **The printer's software is far behind, and two updates would break
+      things (checked 2026-12-02 by reading the upstream code; nothing run).**
+      Klipper v0.13.0-411 (426 behind), Moonraker v0.9.3-128 (66),
+      klipper-toolchanger a85befe (40), KlipperScreen v0.4.6-11 (357).
+      KlipperScreen backed up first: `~/printer-backups/` and the PC's
+      `Claude Project Files\printer-backups\`.
+      - **Do not press "Update all".** Klipper master stops the printer
+        starting: klipper-toolchanger calls `probe.HomingViaProbeHelper`
+        with 3 args where master needs 4, and master renamed
+        `ProbeSessionHelper` -> `SampleAveragingHelper` (verified with git
+        grep). No toolchanger release supports master yet; the newest Klipper
+        that fits is b13ae529a, with the toolchanger at 94756df and the
+        tool-offset macros migrated (homing.cfg `SET_GCODE_OFFSET`,
+        `_ADJUST_Z_HOME_FOR_TOOL_OFFSET`, `_APPLY_ACTIVE_TOOL_GCODE_OFFSETS`).
+      - **KlipperScreen master kills every autoloader panel:** `_ws.klippy`
+        is renamed `_ws.api` (17 calls in our panels) and `screen.apiclient`
+        is gone (11 one-shot queries, all inside try blocks, so they fail
+        silently). Fix the panels to work on both, then revert our screen.py
+        hook, set `enable_addons: True` under `[main]`, update.
+      - **Moonraker is safe**, and its new BambuStudio parser is what the
+        material check wants.
+      - **Past Klipper 332fbf23** save_variables writes from a thread, and
+        `_persist_variables` writing variables.cfg directly could race it --
+        fix before ever going to master. `STOP_ON_ENDSTOP=1` becomes a
+        deprecation warning there (`=home` is rejected by today's Klipper).
+      *Done when:* all four are current or deliberately pinned, and the
+      autoloader passes its load/unload/park/home/guide tests after each.
+
 - [ ] **The sequences never know a print is running.** `sa_sequences.py`'s
       `_is_printing()` reads `PRINT_START`'s `printing` variable, and this
       printer's macros.cfg only ever sets it False (lines 96, 148, 178) --
