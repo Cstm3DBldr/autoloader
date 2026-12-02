@@ -43,11 +43,24 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       its exit turns the heater off. Mike's mid-print T1 load (2026-12-02,
       02:01, paused at Z 4.2) survived it -- RESUME restored the position and
       he reheated T1 by hand before resuming -- but **on a print paused above
-      Z 50 that move goes DOWN into the part.** Fix: print_stats state
-      'printing' or 'paused', so a paused load takes the mid-print park
-      (current Z + 2, side park) and leaves the heater on.
-      *Done when:* a load during a paused print says "Mid-print park", the
-      heater stays on after it, and the print resumes.
+      Z 50 that move goes DOWN into the part.**
+      **Made safe 2026-12-02 (4441011), not yet seen:** the idle flow's park
+      never goes below current Z + 2 (`_z_park`), and EXIT / the post-load
+      park leave the heater on while print_stats reads 'paused'.
+      `_is_printing` itself is left alone on purpose -- switching it on
+      would enable mid-print branches (side park at load_print_park_x/y,
+      RESUME from the park response) that have never run on this machine;
+      that wants its own test.
+      *Done when:* a load during a paused print above Z 50 rises instead of
+      dropping, EXIT says "heater left on", and the print resumes without a
+      manual reheat.
+
+- [ ] **Mounted nozzle dark during multi-tool prints (fixed 4441011, not
+      yet seen).** `_SA_LED_ACTIVE` set it off, and every tool change runs
+      it; STATUS_PRINTING only fires at PRINT_START and RESUME. Now white
+      while printing, in the example and the printer's own leds/leds.cfg.
+      *Done when:* a multi-tool print shows the mounted nozzle white after
+      its tool changes.
 
 - [ ] **No material check before a print.** Mike, 2026-12-02: an ASA file
       (`3dbenchy_ASA`, BambuStudio, 260C) was started with PLA loaded on T0

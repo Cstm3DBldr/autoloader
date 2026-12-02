@@ -77,6 +77,21 @@ knows what manual hooks to reapply.
   `tool_probe_endstop` already identifies the mounted tool as the one probe
   not triggered.
 
+- **`~/printer_data/config/macros.cfg`** — two empty macros, `M632` and
+  `M633`, appended 2026-12-02. Bambu Studio writes them into the prime
+  tower's nozzle-change block; Klipper answered "Unknown command" and
+  KlipperScreen raised an error popup twice per tool change. Pre-edit file
+  preserved as `macros.cfg.2026-12-02-*.bkp`. Printer config, not the
+  autoloader's -- a fresh install on a printer sliced in Bambu Studio wants
+  the same two lines.
+
+- **`~/printer_data/config/autoloader/leds/leds.cfg`** (the user's own LED
+  copy, which updates never touch) — `_SA_LED_ACTIVE` now lights the mounted
+  nozzle white while `print_stats` reads `printing`, 2026-12-02. The same
+  edit is in `autoloader/examples/leds_core.cfg`; an install that copied the
+  example before that date keeps the old "nozzle off" until its copy is
+  edited too. Pre-edit file preserved as `leds.cfg.2026-12-02-*.bkp`.
+
 - **`~/printer_data/config/Toolchanger/toolchanger.cfg`** — at the end
   of `[toolchanger] after_change_gcode:`, added:
   ```
