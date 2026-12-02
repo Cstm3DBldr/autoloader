@@ -34,6 +34,35 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
 ## Confirmed bugs, not yet fixed
 
+- [ ] **The sequences never know a print is running.** `sa_sequences.py`'s
+      `_is_printing()` reads `PRINT_START`'s `printing` variable, and this
+      printer's macros.cfg only ever sets it False (lines 96, 148, 178) --
+      read False with print_stats 'printing', 2026-12-02. (autoloader.py's
+      own `_is_printing` uses print_stats and is fine.) So a load during a
+      paused print runs the IDLE flow: `G0 Z50` absolute, cooling pad, and
+      its exit turns the heater off. Mike's mid-print T1 load (2026-12-02,
+      02:01, paused at Z 4.2) survived it -- RESUME restored the position and
+      he reheated T1 by hand before resuming -- but **on a print paused above
+      Z 50 that move goes DOWN into the part.** Fix: print_stats state
+      'printing' or 'paused', so a paused load takes the mid-print park
+      (current Z + 2, side park) and leaves the heater on.
+      *Done when:* a load during a paused print says "Mid-print park", the
+      heater stays on after it, and the print resumes.
+
+- [ ] **No material check before a print.** Mike, 2026-12-02: an ASA file
+      (`3dbenchy_ASA`, BambuStudio, 260C) was started with PLA loaded on T0
+      "it should have flagged that as filament wrong but didnt" -- he
+      emergency-stopped it (01:46, "Shutdown due to webhooks request"). It
+      was never built. The file says what it wants: `; filament_type =
+      ASA;ASA;...` per slicer slot in its config block (line 227 of 6MB), and
+      `PRINT_START ... TOOL=0`; Moonraker's metadata for it has no material
+      at all. Same scan as the unknown-T-number check under "More than one
+      channel per toolhead". Not designed yet: warn or pause, how strict a
+      match (PLA vs PLA+, ASA vs ABS), and where it runs (Klipper's process
+      must not scan 6MB -- this machine has a Timer too close history).
+      *Done when:* that file, started with PLA on T0, stops before heating
+      and says ASA was asked for and PLA is loaded.
+
 - [ ] **Re-measure all six toolheads on one method.** Step 12 works and the
       code now uses its per-path figures, so the stale 50.0 defaults no longer
       decide anything. But the six stored sets were taken three different ways:
@@ -559,13 +588,17 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       had refused the insert. Now the load runs SA_RECOVER's push-through at
       the hotter of the profile and the stashed one (250C here, ASA over
       PLA's 205), then the normal purge dialog; the park no longer refuses.
-      Neither the 50mm watched blast nor the stash temperature has run on
-      the machine. Open question: is T0's reading a real ASA piece or the
-      ball stuck again (stuck on 2026-10-15; whether it was cleaned since is
-      unknown)? The force clear loads either way.
-      *Done when:* that T0 load ends loaded on all three sensors with the
-      purge running clean, and the auto-park is seen parking an insert in
-      this state.
+      **Seen 2026-12-02 ~01:25-01:35 (klippy.log):** the park ran in that
+      state ("parked 5.0mm before encoder", then the toolhead note); SA_LOAD
+      took the force clear, heated to 250C ("the hotter of 205C for this
+      path's PLA and 250C for Polymaker polylite_asa -- Black"), the 50mm
+      watched blast reached the extruder sensor after 1503mm driven (encoder
+      1522.7), pushed 70mm by distance at 1.6mm/s (encoder 49.2mm, 70%),
+      purged 103mm, and read **loaded on all three sensors**; then the purge
+      dialog (60mm more) and park. Still open: whether the purge ran clean
+      (Mike's eye), and the real-piece vs stuck-ball question -- it loaded
+      either way, as designed.
+      *Done when:* Mike confirms the purge colour, then this goes to dev.
 
 - [ ] **Recovery from a stopped load, unload or park (54b88a6).** Four power
       losses on 2026-10-10 brought every path back as whatever the monitor
