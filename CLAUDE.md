@@ -103,6 +103,42 @@ knows what manual hooks to reapply.
   an unknown command. The pre-edit file
   is preserved on the printer as `toolchanger.cfg.2026-05-05-215614.bkp`.
 
+- **The 2026-12-02 software update** (Mike: "merge and update all files
+  needed"). Each edited file has a `<file>.2026-12-02-HHMMSS.bkp` beside it.
+  Everything is in `docs/UPDATE_TEST.md`, under "On the printer".
+  - **Versions are pinned by hand.** Klipper `b13ae529a` sits on `master`
+    behind origin, so Update Manager offers Klipper master. **Never take it,
+    and never press "Update all":** no klipper-toolchanger release starts on
+    it. The toolchanger is at `94756df`, Moonraker v0.11.0-11 and
+    KlipperScreen `7aeb1d46`. KlipperScreen has no Update Manager entry, so
+    it only ever updates by hand.
+  - **`homing.cfg`.** Since toolchanger 94756df, tool offsets are applied
+    through the toolchanger's own gcode transform, not `SET_GCODE_OFFSET`.
+    - `_APPLY_ACTIVE_TOOL_GCODE_OFFSETS` is now a no-op. Left as it was, it
+      would apply every offset twice.
+    - `_ADJUST_Z_HOME_FOR_TOOL_OFFSET` shifts the homed Z by the active Tap
+      probe's `z_offset`, then runs `ADJUST_Z_AFTER_TOOL_NOZZLE_HOME` for the
+      tool's own offset. That is the same frame as before; a probe at the
+      homing point read -0.0025mm.
+  - **`Toolchanger/toolchanger.cfg`.** `TOOL_ALIGN_*` uses
+    `ENTER_DOCKING_MODE`/`EXIT_DOCKING_MODE`, which `TEST_TOOL_DOCKING` now
+    requires.
+  - **`macros.cfg`:**
+    - `Z_OFFSET_APPLY_PROBE` is overridden. That is what Mainsail's Z-offset
+      Save sends. A baby-step on T0 now goes into T0's Tap `z_offset`, and on
+      any other tool into that tool's `gcode_z_offset`. Klipper's own version
+      wrote `[tool_probe_endstop] z_offset`, which nothing reads.
+    - `RESUME` re-initializes the toolchanger first if it reads
+      `uninitialized`, and refuses to resume with no tool mounted. The new
+      toolchanger drops the mounted tool's offsets on ANY gcode error (see
+      TODO.md).
+  - **`Toolchanger/Tool-Heads/T0.cfg` and `printer.cfg`.** T0's `z_offset`
+    moved into the SAVE_CONFIG block at the end of printer.cfg, now
+    **-1.225**, so a Save can write it. SAVE_CONFIG refuses an option that an
+    included file also sets.
+  - **`KlipperScreen.conf`.** `[main] enable_addons: True` sits ABOVE the
+    `#~#` block. KlipperScreen drops any unprefixed line below that block.
+
 ## Branching and what counts as a fix
 
     main         what end users install. Update Manager points here
@@ -527,6 +563,7 @@ is preserved in commits `0079f41` → `d48e0f2`.
 | `scripts/check_drift.py` | Fails when two places that describe the same thing disagree: the command reference against `register_command`, the guide's step numbering against itself, and `parameters.cfg` against what the code reads. No printer, no arguments. Run it before committing changes to CLAUDE.md, the guide, the command list or parameters.cfg — see **One source of truth** above |
 | `scripts/patch_klipperscreen.sh` | Adds the `addons/` hook to KlipperScreen's `screen.py` **on KlipperScreen builds that do not have one**. It was what we proposed upstream, and upstream took it: KlipperScreen#1770 merged 2026-09-13 (`8abe645c`), so this is now a fallback for older installs rather than the normal path. It guards on the `_load_addons` marker, which upstream's hook also has, so it stands aside by itself — and says WHICH reason it skipped for, because those are different news. Guarded: refuses unless the exact anchor matches, idempotent, backs up, byte-compiles and restores on failure, `--revert` undoes it |
 | `scripts/ks_addons_state.sh` | Is KlipperScreen's own add-on loader present, and is it switched on? Exit 0 both, 1 present-but-off, 2 no upstream hook (our patch is in charge). **Exists because upstream's hook is gated on `enable_addons` in `[main]`, default False** — review asked for that, on the grounds that it runs code KlipperScreen did not write. So on any printer that updates past the merge, our patch correctly stands aside and `sa_autoloader` silently stops loading. Nothing errors; the touchscreen just stops following a guide opened in Mainsail until a panel has been opened once. `install.sh` ASKS before setting the flag (`SA_KS_ADDONS=yes|no` unattended, and no terminal means no); `post_update.sh` only ever reports it |
+| `scripts/ks_addons_flag.py` | Reads or sets `enable_addons` **the way KlipperScreen reads it**, for both `install.sh` (set) and `ks_addons_state.sh` (get). KlipperScreen keeps only `#~#`-prefixed lines below its auto-generated block, and lets them override the rest. `install.sh` used to append the flag there whenever the conf had no `[main]` of its own (the Voron's layout). That enabled nothing, and a whole-file grep still called it on (2026-12-02). `tests/test_ks_addons_flag.py` checks it against KlipperScreen's own parser |
 | `KlipperScreen/sa_filament_db.py` | Filament profile DB loader (shared with Moonraker) |
 | `filaments/brands/*.cfg` | Per-brand filament profile files |
 | `References/hardware_pinouts/` | Board pinout images — local + GitHub only, NOT on printer |
@@ -877,6 +914,7 @@ If you add a new file to the project, add its destination here AND update
 | `KlipperScreen/addons/*.py` | `~/KlipperScreen/addons/` | direct copy (post_update.sh) |
 | `scripts/patch_klipperscreen.sh` | edits `~/KlipperScreen/screen.py` | **re-applied by post_update.sh on every update.** A KlipperScreen update replaces screen.py and takes the hook with it silently, so this runs every time rather than once — and on a build that has upstream's own hook it detects that and does nothing. `install.sh --uninstall` reverts it, but only when no other add-on is left using it |
 | `scripts/ks_addons_state.sh` | read-only; called by install.sh and post_update.sh | not copied — run from the repo |
+| `scripts/ks_addons_flag.py` | read by ks_addons_state.sh; writes KlipperScreen.conf only when install.sh is told yes | not copied — run from the repo |
 | `KlipperScreen/sa_klipperscreen.conf` | `~/printer_data/config/sa_klipperscreen.conf` | direct copy (post_update.sh) |
 | `web/mainsail/AutoloaderPanel.vue` | compiled into `~/mainsail/assets/*.js` | manual rebuild from VS source — not auto-synced |
 | `web/mainsail-plugin/dist/*.js` | `~/mainsail/plugins/autoloader-panel-plugin.js`; registered in the Moonraker DB | `bash scripts/deploy_mainsail_plugin.sh` — builds, copies, and rewrites the registration's `entryUrl` to carry the built file's hash. The URL was fixed, so browsers cached it forever and every update needed a manual Ctrl+Shift+R; without one a shipped change looks like a failed deploy. Runs from the dev machine (needs npm); `SA_HOST=` to retarget |

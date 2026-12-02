@@ -319,6 +319,62 @@ What only hardware can show. Run each list after its step.
 - The guide opened from Mainsail opens on the touchscreen.
 - A load from the touchscreen shows the post-load action panel.
 
+## On the printer — 2026-12-02
+
+Done in the order above, the same morning. Nothing on the printer was printing.
+Before anything changed, backups went to `~/printer-backups/*2026-12-02-081944*`
+and the PC's `printer-backups\`: the config tarball, the Moonraker DB, every
+repo's commit, and each env's `pip freeze`.
+
+| Step | What changed | Measured |
+|---|---|---|
+| A autoloader | printer-dev = this branch (912b618) | Klipper ready, no warnings. `SA_STATUS`. A persisted write left variables.cfg byte-identical. The guide opened from outside showed on the touchscreen within 0.1s |
+| B Moonraker | v0.9.3-128 → v0.11.0-11 `73e8d79` (one lint commit past the tested `6a40067`), via Update Manager | `sa_moonraker` loaded, no failed components. `/machine/autoloader/status` 200. Update Manager lists every repo with no warnings. Mainsail connects, and the autoloader panel shows all six paths |
+| C Klipper + toolchanger | `938300f3` → `b13ae529a` (fast-forward on `master`), `a85befe` → `94756df`, one restart | Ready, no config warnings. All 8 boards connected on their current firmware (no reflash). T0 detected at connect |
+| D KlipperScreen | `patch_klipperscreen.sh --revert`; `pip install -r` (no `-U`: only sdbus 0.14.3 and websocket-client 1.9.0 moved); fast-forward to `7aeb1d46`; `enable_addons` set; `post_update.sh` | `ks_addons_state.sh` → 0, and "Addon loaded: sa_autoloader". On the real 800x480 screen the test driver opened **8/8** panels with data, the guide followed in 2.5s, 0 tracebacks |
+
+**The toolchanger migration this needed** (printer config; recorded in
+CLAUDE.md, One-Time Manual Edits). 94756df applies tool offsets through its
+own gcode transform, so:
+- `_APPLY_ACTIVE_TOOL_GCODE_OFFSETS` became a no-op. It would have applied
+  every offset twice.
+- `_ADJUST_Z_HOME_FOR_TOOL_OFFSET` now shifts the homed Z by the Tap probe's
+  `z_offset` and calls `ADJUST_Z_AFTER_TOOL_NOZZLE_HOME`.
+- `TOOL_ALIGN_*` use docking mode.
+
+Upstream's own example drops the probe `z_offset` shift entirely. That is
+wrong for a Tap printer: Klipper reads the virtual endstop's position once,
+at startup, as 0.
+
+**Z offset** (TODO.md). T0's Tap `z_offset` moved to the SAVE_CONFIG block, and
+`Z_OFFSET_APPLY_PROBE` is overridden. -1.125 → -1.225 went in through
+Mainsail's own path: a baby-step, `Z_OFFSET_APPLY_PROBE`, `SAVE_CONFIG`.
+
+**Motion, measured:**
+- `G28` works.
+- `PROBE` at the homing point estimates bed contact at **-0.0025mm**. The log
+  shows the homed Z shifted by exactly the probe `z_offset`, the same
+  arithmetic as the pre-update macro.
+- QGL converged: 0.0075 range against a 0.008 tolerance, on the second retry.
+- T1, T2, T3, T4, T5, T0 from bed center. After every change,
+  toolhead − gcode position equals that tool's offsets plus the baby-step,
+  exactly. A +0.050 baby-step survived all six changes.
+- `SA_HOME` homed with no `STOP_ON_ENDSTOP` warning. `SA_SELECT` landed on all
+  six lanes at 24.69mm pitch.
+- CAN rx/tx errors and retries are 0 on all eight boards. No Timer too close,
+  no stepcompress errors.
+
+**Found on the printer.** 94756df clears the tool transform on ANY gcode error
+(TODO.md); `RESUME` now guards against it. `install.sh` wrote `enable_addons`
+where KlipperScreen drops it whenever the conf has no `[main]` of its own. Fixed
+in 6293ebb with `scripts/ks_addons_flag.py`.
+
+**Not yet run (Mike paused motion):**
+- servo engage/disengage;
+- `SA_PARK`;
+- a full `SA_UNLOAD` + `SA_LOAD`, whose blast is the `drive_to_sensor` move;
+- a real print with toolchanges, and one paused with a load and resumed.
+
 ## Found on the way — not the update's doing
 
 - **`/machine/autoloader/brands` and `/filaments` answer 503 "sa_filament_db

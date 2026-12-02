@@ -695,4 +695,4 @@ The KlipperScreen panels are the strictest case — AGPL-3.0 — so anything
 derived from them carries that obligation regardless of what this file says.
 
 
-*Last updated: 2026-12-02 — SA_LOAD force-clears a piece left in the toolhead.*
+*Last updated: 2026-12-02 — printer software updated (Klipper b13ae529a pinned, toolchanger 94756df, Moonraker v0.11, KlipperScreen v0.4.7); see docs/UPDATE_TEST.md.*

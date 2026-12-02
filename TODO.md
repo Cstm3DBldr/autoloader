@@ -34,31 +34,59 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
 ## Confirmed bugs, not yet fixed
 
-- [ ] **Mainsail's Z-offset Save goes nowhere on this printer (printer config,
-      not autoloader code; found 2026-12-02, fix awaiting Mike's go).** Every
-      print needs a +0.10-0.15 baby-step. The first layer comes from
-      `[tool_probe T0] z_offset: -1.125` in `Toolchanger/Tool-Heads/T0.cfg`
-      (PRINT_START homes Z with T0). `Z_OFFSET_APPLY_PROBE` saves to the
-      "probe" object's section, which is `[tool_probe_endstop]`: printer.cfg
-      holds `#*# [tool_probe_endstop] z_offset = -1.210`, which nothing reads
-      (autosave values skip the unused-option check). That value is -1.125
-      minus a +0.085 baby-step: a past correction that never applied.
-      *Planned:*
-      - move T0's z_offset into the autosave block at -1.225 (SAVE_CONFIG
-        refuses options also set in an included file);
-      - delete the dead entry;
-      - add a `Z_OFFSET_APPLY_PROBE` override macro that writes a T0
-        baby-step to T0's probe offset and any other tool's to its
-        `gcode_z_offset`.
+- [ ] **Mainsail's Z-offset Save -- FIXED on the printer 2026-12-02, waiting
+      on a print.** Every print needed a +0.10-0.15 baby-step. The Save wrote
+      `[tool_probe_endstop] z_offset`, which nothing reads; the first layer
+      comes from T0's Tap `z_offset` (PRINT_START homes Z with T0).
+      **Done (printer config; CLAUDE.md, One-Time Manual Edits):**
+      - T0's `z_offset` moved into the SAVE_CONFIG block, and the dead entry
+        is gone.
+      - A `Z_OFFSET_APPLY_PROBE` override sends a T0 baby-step to T0's Tap
+        offset and any other tool's to its `gcode_z_offset`.
+      - **-1.125 -> -1.225 went in through the Save path itself**:
+        `SET_GCODE_OFFSET Z_ADJUST=0.100`, `Z_OFFSET_APPLY_PROBE`,
+        `SAVE_CONFIG`. The restart read -1.225 live.
+      - With T1 mounted, a +0.050 Save staged `[tool T1] gcode_z_offset`
+        0.365 -> 0.415, and nothing else. That was a test, never saved.
+      - A probe at the homing point read -0.0025mm, so the frame and the
+        offset agree.
 
       The bulge when a color returns is not settled. It may be the
       pause/resume path, since the first T0 return in that print followed a
       paused T1 load. Test with a two-color print and no pause.
-      *Done when:* a baby-step saved from Mainsail survives a restart and the
-      next print needs none.
+      *Done when:* the next print needs no baby-step, and the two-color print
+      says whether the bulge is a tool's `gcode_z_offset`.
 
-- [ ] **The printer's software is far behind, and two updates would break
-      things (checked 2026-12-02 by reading the upstream code; nothing run).**
+- [ ] **UPDATED on the printer 2026-12-02. Motion tests are half done:
+      Mike paused them ("no more motion test till i return").**
+      Versions now:
+      - Klipper `b13ae529a`, pinned. It is behind master on purpose, so
+        **never take Update Manager's Klipper update.**
+      - toolchanger `94756df`.
+      - Moonraker v0.11.0-11.
+      - KlipperScreen v0.4.7-240 `7aeb1d46`.
+
+      Printer config migrated: see CLAUDE.md, One-Time Manual Edits.
+      Measured on the machine, under "On the printer" in
+      docs/UPDATE_TEST.md:
+      - No warnings, and all 8 boards connected on their old firmware.
+      - 8/8 touchscreen panels open, and the guide follows Mainsail.
+      - G28, then a probe at the homing point reading -0.0025mm.
+      - QGL.
+      - T1-T5-T0 changes with every offset exact, and the baby-step kept
+        across each one.
+      - SA_HOME with no deprecation warning, and SA_SELECT on all six lanes.
+      - CAN error counters at zero, with no Timer too close.
+
+      **Still to run with Mike back:**
+      - SA_ENGAGE / SA_DISENGAGE.
+      - SA_PARK.
+      - A full SA_UNLOAD + SA_LOAD on one path. Its blast is the
+        `drive_to_sensor` move the branch's `sync_print_time` fix guards;
+        watch for Timer too close.
+      - A real print with toolchanges, and one with a pause + load + RESUME.
+
+      Until then, as it was before:
       Klipper v0.13.0-411 (426 behind), Moonraker v0.9.3-128 (66),
       klipper-toolchanger a85befe (40), KlipperScreen v0.4.6-11 (357).
       KlipperScreen backed up first: `~/printer-backups/` and the PC's
@@ -96,8 +124,29 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
       The report lists what only the machine can show, with a test list for
       each step.
-      *Done when:* all four are current or deliberately pinned, and the
-      autoloader passes its load/unload/park/home/guide tests after each.
+      *Done when:* all four are current or deliberately pinned (done), and the
+      autoloader passes its load/unload/park/home/guide tests on them (home and
+      guide pass; load, unload and park wait for Mike).
+
+- [ ] **The new toolchanger forgets the mounted tool's offsets after ANY gcode
+      error.** In 94756df, `gcode:command_error` sets the toolchanger to
+      `uninitialized` and clears the transform that applies the tool's X/Y/Z
+      offset. Reproduced 2026-12-02: a `G1 X10` while unhomed did it.
+      The old version cleared the tool too, but the offsets lived in
+      `homing_origin` and survived.
+      - **During a pause** that meant a refused command (a load that
+        declines, a typo) resumed the print without the offsets. Up to
+        1.1mm in X and 0.47mm in Z on this machine. `RESUME` now
+        re-initializes first, and refuses with no tool. Seen working
+        without motion; not yet in a real paused print.
+      - **Between prints** it still applies. After any error, moves on a
+        non-T0 tool are off by its offsets until the next T command or
+        `INITIALIZE_TOOLCHANGER`.
+      - **Prints are safe:** PRINT_START initializes, and an error
+        mid-print ends the print.
+
+      *Done when:* a paused print with a refused command resumes on the right
+      offsets, or upstream keeps the transform through errors.
 
 - [ ] **The sequences never know a print is running.** `sa_sequences.py`'s
       `_is_printing()` reads `PRINT_START`'s `printing` variable, and this
