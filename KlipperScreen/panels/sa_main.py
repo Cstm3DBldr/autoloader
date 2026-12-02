@@ -553,34 +553,24 @@ class Panel(ScreenPanel):
                 w.set_yalign(0.5)
 
     def _send(self, widget, gcode):
-        self._screen._ws.klippy.gcode_script(gcode)
-
-    def _query_sa(self):
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                return resp['status'].get('autoloader', {})
-        except Exception as e:
-            logger.warning("sa_main: query failed: %s", e)
-        return {}
+        _sasub.klippy_api(self._screen).gcode_script(gcode)
 
     def _query_encoders(self, num_paths):
-        distances = {}
-        try:
-            objs = "&".join("sa_encoder%%20%d" % i for i in range(num_paths))
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?" + objs)
-            if resp and 'status' in resp:
-                status = resp['status']
-                for i in range(num_paths):
-                    key = "sa_encoder %d" % i
-                    enc = status.get(key, {})
-                    if enc:
-                        distances[i] = float(enc.get('distance', 0.0))
-        except Exception as e:
-            logger.warning("sa_main: encoder query failed: %s", e)
-        return distances
+        """Ask for every encoder's distance; the table repaints on the answer."""
+        _sasub.query_objects(
+            self._screen,
+            {"sa_encoder %d" % i: None for i in range(num_paths)},
+            lambda status: self._encoders_queried(status, num_paths))
+
+    def _encoders_queried(self, status, num_paths):
+        for i in range(num_paths):
+            enc = status.get("sa_encoder %d" % i, {})
+            if enc:
+                try:
+                    self._enc_distances[i] = float(enc.get('distance', 0.0))
+                except (TypeError, ValueError):
+                    pass
+        self._apply_encoders()
 
     # -- Temperature ----------------------------------------------------------
 
@@ -684,13 +674,15 @@ class Panel(ScreenPanel):
         self._set_pulsing(False)
 
     def _refresh(self, widget=None):
-        sa = self._query_sa()
+        _sasub.query_objects(self._screen, {"autoloader": None},
+                             self._refreshed)
+
+    def _refreshed(self, status):
+        sa = status.get("autoloader") or {}
         if sa:
             self._apply_sa(sa)
         if self._num_paths:
-            encs = self._query_encoders(self._num_paths)
-            self._enc_distances.update(encs)
-            self._apply_encoders()
+            self._query_encoders(self._num_paths)
 
     def activate(self):
         num = self._num_paths or 6
@@ -698,7 +690,7 @@ class Panel(ScreenPanel):
         # keeps updating during autoloader-triggered tool changes.
         objs = _sasub.build_subscription(
             self._screen, num_paths=num, include_encoders=True)
-        self._screen._ws.klippy.object_subscription({"objects": objs})
+        _sasub.klippy_api(self._screen).object_subscription({"objects": objs})
         _sasub.install_global_popup_watcher(self._screen)
 
         # Seed the marker straight away rather than waiting for the first
@@ -708,14 +700,16 @@ class Panel(ScreenPanel):
         except Exception:
             logging.exception("sa_main: could not seed toolchanger state")
 
-        sa = self._query_sa()
+        _sasub.query_objects(self._screen, {"autoloader": None},
+                             self._activated)
+
+    def _activated(self, status):
+        sa = status.get("autoloader") or {}
         if sa:
             self._last_sa = dict(sa)
             self._entry_prev = list(sa.get("entry_filament", []))
             self._apply_sa(self._last_sa)
-            encs = self._query_encoders(sa.get("num_paths", 6))
-            self._enc_distances.update(encs)
-            self._apply_encoders()
+            self._query_encoders(sa.get("num_paths", 6))
         else:
             self._refresh()
 
@@ -817,7 +811,7 @@ class Panel(ScreenPanel):
             self._build_rows(num)
             objs = _sasub.build_subscription(
                 self._screen, num_paths=num, include_encoders=True)
-            self._screen._ws.klippy.object_subscription({"objects": objs})
+            _sasub.klippy_api(self._screen).object_subscription({"objects": objs})
 
         states    = sa.get("path_states",      [])
         entry     = sa.get("entry_filament",    [])

@@ -19,6 +19,71 @@ import logging
 #   itself. The result is one combined subscribe call that doesn't
 #   starve any consumer.
 
+# ── KlipperScreen API, both generations ──────────────────────────────────────
+# Two KlipperScreen changes break a panel written against v0.4.6, which is what
+# the printer runs. Both are in master by v0.4.7-240:
+#   4afd4bef  `_ws.klippy` renamed `_ws.api` -- the same MoonrakerApi object
+#             ("klippy is incorrect": it talks to Moonraker)
+#   2554b4c3  `screen.apiclient`, the blocking REST client, removed; every
+#             request now goes over the websocket
+# Each panel's one-shot queries sat inside try blocks, so on master they would
+# not have crashed -- they would have logged and shown nothing, forever. Every
+# autoloader panel goes through these two helpers instead.
+
+def klippy_api(screen):
+    """KlipperScreen's Moonraker API object: `_ws.api`, or `_ws.klippy`."""
+    ws = screen._ws
+    api = getattr(ws, "api", None)
+    return api if api is not None else ws.klippy
+
+
+def query_objects(screen, objects, callback):
+    """One printer.objects.query; callback({object name: fields}).
+
+    *objects* is {name: None} for every field. Where screen.apiclient still
+    exists the query is the same blocking REST call as before and the callback
+    runs before this returns, so on the printer's KlipperScreen nothing about
+    a panel's order of events changes. Without it the query goes over the
+    websocket and the callback runs on the GTK main loop when the answer
+    arrives. A failed query delivers {} either way, which is what every
+    caller already did with a failure.
+    """
+    def deliver(status):
+        try:
+            callback(status if isinstance(status, dict) else {})
+        except Exception:
+            logging.exception("sa_subscription: query callback failed")
+
+    client = getattr(screen, "apiclient", None)
+    if client is not None:
+        status = {}
+        try:
+            from urllib.parse import quote
+            resp = client.send_request(
+                "printer/objects/query?" + "&".join(quote(n) for n in objects))
+            status = (resp or {}).get("status", {}) or {}
+        except Exception:
+            logging.exception("sa_subscription: query failed")
+        deliver(status)
+        return
+
+    def answered(response, method, params, *extra):
+        response = response or {}
+        if "error" in response:
+            logging.warning("sa_subscription: query failed: %s",
+                            response["error"])
+        deliver((response.get("result") or {}).get("status", {}) or {})
+        return False   # an idle_add callback: True would run it again
+
+    sent = False
+    try:
+        sent = screen._ws.send_method(
+            "printer.objects.query", {"objects": dict(objects)}, answered)
+    except Exception:
+        logging.exception("sa_subscription: query failed")
+    if not sent:
+        deliver({})
+
 # ── Global popup watcher ─────────────────────────────────────────────────────
 # KlipperScreen's screen.process_update only forwards status updates to the
 # CURRENTLY ACTIVE panel. So a watcher that lives in sa_main.process_update
@@ -103,10 +168,16 @@ def install_subscription_merge():
     if _additive:
         return True
     try:
-        from ks_includes.KlippyWebsocket import MoonrakerApi
-    except Exception:
-        logging.exception("sa_subscription: cannot make subscriptions additive")
-        return False
+        # Its own module since KlipperScreen 57ba644 (shared with KlippyUDS);
+        # inside KlippyWebsocket before that.
+        from ks_includes.MoonrakerApi import MoonrakerApi
+    except ImportError:
+        try:
+            from ks_includes.KlippyWebsocket import MoonrakerApi
+        except Exception:
+            logging.exception(
+                "sa_subscription: cannot make subscriptions additive")
+            return False
 
     original = MoonrakerApi.object_subscription
 
@@ -124,14 +195,12 @@ def install_subscription_merge():
 
 def _poll_once(screen):
     """Read the autoloader object and hand it to KlipperScreen's store."""
-    try:
-        resp = screen.apiclient.send_request("printer/objects/query?autoloader")
-        sa = (resp or {}).get("status", {}).get("autoloader")
+    def got(status):
+        sa = status.get("autoloader")
         if isinstance(sa, dict) and sa:
             screen.printer.process_update({"autoloader": sa})
             screen.process_update("notify_status_update", {"autoloader": sa})
-    except Exception:
-        logging.exception("sa_subscription: poll failed")
+    query_objects(screen, {"autoloader": None}, got)
     return True
 
 
@@ -173,7 +242,7 @@ def _ensure_subscription(screen):
         _subscribed = True
         return
     try:
-        screen._ws.klippy.object_subscription(
+        klippy_api(screen).object_subscription(
             {"objects": build_subscription(screen)})
     except Exception:
         logging.exception("sa_subscription: could not subscribe")
@@ -184,18 +253,16 @@ def _ensure_subscription(screen):
     # and nothing else, so a value that never changes again -- guide_step
     # sitting at 6, say -- is never delivered at all, and every reader sees
     # a status object containing one key. One query seeds the real thing.
-    try:
-        resp = screen.apiclient.send_request("printer/objects/query?autoloader")
-        sa = (resp or {}).get("status", {}).get("autoloader")
+    def seeded(status):
+        sa = status.get("autoloader")
         if isinstance(sa, dict) and sa:
             screen.printer.process_update({"autoloader": sa})
             logging.info("sa_subscription: subscribed and seeded %d fields"
                          % len(sa))
             return
-    except Exception:
-        logging.exception("sa_subscription: could not seed the autoloader object")
-    logging.info("sa_subscription: subscribed to the autoloader object "
-                 "(not seeded - values that never change will be missing)")
+        logging.info("sa_subscription: subscribed to the autoloader object "
+                     "(not seeded - values that never change will be missing)")
+    query_objects(screen, {"autoloader": None}, seeded)
 
 
 def _on_status(screen, *args):

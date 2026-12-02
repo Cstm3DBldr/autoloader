@@ -59,6 +59,20 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         `_persist_variables` writing variables.cfg directly could race it --
         fix before ever going to master. `STOP_ON_ENDSTOP=1` becomes a
         deprecation warning there (`=home` is rejected by today's Klipper).
+      **Run off the printer 2026-12-02 -- see [docs/UPDATE_TEST.md](docs/UPDATE_TEST.md)**
+      (harness: `tests/update_compat/`, branch `update-test`). The branch fixes
+      all of the above and passes on the current versions and on the target.
+      The runs settled the order:
+      - **Autoloader branch first**, on today's software.
+      - **Moonraker next.** Master installs and runs on the Voron's Python 3.9.
+      - **Klipper `b13ae529a` and toolchanger `94756df` together**, with
+        one restart. Either alone does not start, and no reflash is needed.
+      - **KlipperScreen by hand** (it has no Update Manager entry):
+        `patch_klipperscreen.sh --revert` first, because git refuses the
+        pull while our patch is in screen.py.
+
+      The report lists what only the machine can show, with a test list for
+      each step.
       *Done when:* all four are current or deliberately pinned, and the
       autoloader passes its load/unload/park/home/guide tests after each.
 

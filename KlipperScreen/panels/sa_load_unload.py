@@ -689,7 +689,7 @@ class Panel(ScreenPanel):
             ))
 
     def _gcode(self, script):
-        self._screen._ws.klippy.gcode_script(script)
+        _sasub.klippy_api(self._screen).gcode_script(script)
 
     # ── Confirm / Save-only / Load / Unload ──────────────────────────────
 
@@ -805,25 +805,17 @@ class Panel(ScreenPanel):
 
     # ── Lifecycle ─────────────────────────────────────────────────────────
 
-    def _query_sa(self):
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                return resp['status'].get('autoloader', {})
-        except Exception as e:
-            logger.error("sa_load_unload: query failed: %s", e)
-        return {}
-
     def activate(self):
         # Combined subscription so base_panel's toolhead-temp display
         # keeps updating during autoloader-triggered tool changes.
-        self._screen._ws.klippy.object_subscription(
+        _sasub.klippy_api(self._screen).object_subscription(
             {"objects": _sasub.build_subscription(self._screen)})
         # Make sure the global autoloader popup watcher is wired up.
         _sasub.install_global_popup_watcher(self._screen)
-        sa = self._query_sa()
-        self._apply_sa(sa)
+        _sasub.query_objects(self._screen, {"autoloader": None}, self._queried)
+
+    def _queried(self, status):
+        self._apply_sa(status.get("autoloader", {}) or {})
         self._reset()
 
     def _apply_sa(self, sa):

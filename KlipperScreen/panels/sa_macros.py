@@ -369,7 +369,7 @@ class Panel(ScreenPanel):
         self._screen.show_panel(_CAL_PANEL[0], _CAL_PANEL[1])
 
     def _send(self, widget, gcode):
-        self._screen._ws.klippy.gcode_script(gcode)
+        _sasub.klippy_api(self._screen).gcode_script(gcode)
 
     def _pick_tool(self, widget, gcode_template):
         self._pending_cmd = gcode_template
@@ -379,7 +379,7 @@ class Panel(ScreenPanel):
     def _tool_selected(self, widget, tool_idx):
         if self._pending_cmd:
             cmd = self._pending_cmd.replace("{t}", str(tool_idx))
-            self._screen._ws.klippy.gcode_script(cmd)
+            _sasub.klippy_api(self._screen).gcode_script(cmd)
             self._pending_cmd = None
         self._set_page("main")
 
@@ -389,7 +389,7 @@ class Panel(ScreenPanel):
         # Same combined subscription + global popup watcher pattern as the
         # other autoloader panels — keeps base_panel toolhead-temp updating
         # and lets popups fire from any KS panel.
-        self._screen._ws.klippy.object_subscription(
+        _sasub.klippy_api(self._screen).object_subscription(
             {"objects": _sasub.build_subscription(self._screen)})
         _sasub.install_global_popup_watcher(self._screen)
 

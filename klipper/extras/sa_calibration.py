@@ -995,8 +995,9 @@ class SACalibration:
 
         gcmd.respond_info("SA CAL: Homing back to measure total travel...")
         owner.gcode.run_script_from_command(
-            "MANUAL_STEPPER STEPPER=%s MOVE=%.1f SPEED=%.1f STOP_ON_ENDSTOP=1"
-            % (sn, home_target, owner.selector_homing_speed))
+            "MANUAL_STEPPER STEPPER=%s MOVE=%.1f SPEED=%.1f STOP_ON_ENDSTOP=%s"
+            % (sn, home_target, owner.selector_homing_speed,
+               motion.stop_on_endstop()))
         owner.gcode.run_script_from_command("M400")
 
         mcu_home     = stepper.get_mcu_position()

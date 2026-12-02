@@ -1130,19 +1130,62 @@ class Autoloader:
         sv = self.printer.lookup_object('save_variables', None)
         if sv is None:
             return
+        executor = getattr(sv, 'executor', None)
         try:
-            newvars = dict(sv.allVariables)
-            newvars.update(updates)
-            varfile = configparser.ConfigParser()
-            varfile.add_section('Variables')
-            for name, val in sorted(newvars.items()):
-                varfile.set('Variables', name, repr(val))
-            with open(sv.filename, 'w') as f:
-                varfile.write(f)
+            if executor is None:
+                # Klipper before 332fbf23 (Mar 2026): SAVE_VARIABLE writes the
+                # file synchronously on this thread, so nothing can interleave
+                # with this read-modify-write.
+                newvars = dict(sv.allVariables)
+                newvars.update(updates)
+                self._write_variables(sv.filename, newvars)
+                sv.loadVariables()
+                return
+            # Klipper 332fbf23 on: SAVE_VARIABLE hands its write to a worker
+            # thread and yields until it is done, so a reactor timer (the
+            # state monitor) can run in the middle of one. Writing the file
+            # straight from here would then race it, and whichever write
+            # landed second would drop the other's value. So:
+            #  1. update memory first, with no yield in between, so any
+            #     SAVE_VARIABLE that starts after this builds on our values;
+            #  2. hand the write to the SAME worker -- one thread, one FIFO
+            #     queue -- and build it from the file as it stands when the
+            #     worker gets there, so a SAVE_VARIABLE already queued ahead
+            #     of us is read back in rather than overwritten;
+            #  3. reload, which queues behind that write.
+            sv.allVariables = dict(sv.allVariables, **updates)
+            filename = sv.filename
+
+            def merge_and_write():
+                newvars = self._read_variables(filename)
+                newvars.update(updates)
+                self._write_variables(filename, newvars)
+            executor.submit(merge_and_write)
             sv.loadVariables()
         except Exception:
             logging.exception(
                 "Autoloader: failed to persist variables (suppressed)")
+
+    @staticmethod
+    def _read_variables(filename):
+        """variables.cfg as save_variables.loadVariables parses it."""
+        import ast
+        varfile = configparser.ConfigParser()
+        varfile.read(filename)
+        if not varfile.has_section('Variables'):
+            return {}
+        return {name: ast.literal_eval(val)
+                for name, val in varfile.items('Variables')}
+
+    @staticmethod
+    def _write_variables(filename, allvars):
+        """variables.cfg as save_variables.cmd_SAVE_VARIABLE writes it."""
+        varfile = configparser.ConfigParser()
+        varfile.add_section('Variables')
+        for name, val in sorted(allvars.items()):
+            varfile.set('Variables', name, repr(val))
+        with open(filename, 'w') as f:
+            varfile.write(f)
 
     @staticmethod
     def _material_key(material):

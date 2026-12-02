@@ -5,6 +5,7 @@ import logging
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sa_button_style as _sbs
+import sa_subscription as _sasub
 from ks_includes.screen_panel import ScreenPanel
 
 logger = logging.getLogger('klipperscreen.sa_config')
@@ -287,9 +288,9 @@ class Panel(ScreenPanel):
         if not self._pending:
             return
         for key, val in self._pending.items():
-            self._screen._ws.klippy.gcode_script(
+            _sasub.klippy_api(self._screen).gcode_script(
                 "SA_SET_CONFIG PARAM=%s VALUE=%s" % (key, val))
-        self._screen._ws.klippy.gcode_script("SAVE_CONFIG")
+        _sasub.klippy_api(self._screen).gcode_script("SAVE_CONFIG")
         self._screen.show_popup_message(
             "Saving config \u2014 Klipper will restart to apply changes",
             level=1)
@@ -301,19 +302,11 @@ class Panel(ScreenPanel):
         self._save_btn.set_sensitive(False)
         self._stack.set_visible_child_name("list")
 
-        sa = self._query_sa()
-        self._load_current(sa)
-        self._rebuild_list()
+        _sasub.query_objects(self._screen, {"autoloader": None}, self._queried)
 
-    def _query_sa(self):
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                return resp['status'].get('autoloader', {})
-        except Exception as e:
-            logger.warning("sa_config: query failed: %s", e)
-        return {}
+    def _queried(self, status):
+        self._load_current(status.get("autoloader", {}) or {})
+        self._rebuild_list()
 
     def _load_current(self, sa):
         for (_, key, _, _, _) in _PARAMS:

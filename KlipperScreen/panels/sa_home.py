@@ -192,17 +192,16 @@ class Panel(ScreenPanel):
     # ── Lifecycle ──────────────────────────────────────────────────────────
 
     def activate(self):
-        self._screen._ws.klippy.object_subscription(
+        _sasub.klippy_api(self._screen).object_subscription(
             {"objects": _sasub.build_subscription(self._screen)})
         _sasub.install_global_popup_watcher(self._screen)
         # One-shot query so previews show real data immediately.
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                self._last_sa = resp['status'].get('autoloader', {}) or {}
-        except Exception as e:
-            logger.warning("sa_home: query failed: %s", e)
+        _sasub.query_objects(self._screen, {"autoloader": None}, self._seeded)
+
+    def _seeded(self, status):
+        sa = status.get("autoloader")
+        if sa is not None:
+            self._last_sa = sa or {}
         self._update_previews()
 
     def process_update(self, action, data):

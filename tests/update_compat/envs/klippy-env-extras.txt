@@ -1,0 +1,6 @@
+# Packages in the Voron's ~/klippy-env that Klipper's own requirements file
+# does not list (`pip freeze` there, 2026-12-02). Installed into every test
+# klippy venv so the test env has what the printer has, no more.
+# numpy: input-shaper tools, and klipper-toolchanger 94756df's rounded_path.py
+# imports it at load -- without it Klipper does not start.
+numpy==1.23.4

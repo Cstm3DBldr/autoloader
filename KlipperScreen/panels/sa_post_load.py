@@ -302,7 +302,7 @@ class Panel(ScreenPanel):
     # ── Button handlers ───────────────────────────────────────────────────────
 
     def _gcode(self, cmd):
-        self._screen._ws.klippy.gcode_script(cmd)
+        _sasub.klippy_api(self._screen).gcode_script(cmd)
 
     def _respond(self, value):
         self._gcode("SA_RESPOND VALUE=%s" % value)
@@ -354,22 +354,17 @@ class Panel(ScreenPanel):
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
-    def _query_sa(self):
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                return resp['status'].get('autoloader', {})
-        except Exception as e:
-            logger.warning("sa_post_load: query failed: %s", e)
-        return {}
-
     def activate(self):
         self._active = True
-        self._screen._ws.klippy.object_subscription(
+        _sasub.klippy_api(self._screen).object_subscription(
             {"objects": _sasub.build_subscription(self._screen)})
         _sasub.install_global_popup_watcher(self._screen)
-        sa = self._query_sa()
+        _sasub.query_objects(self._screen, {"autoloader": None}, self._queried)
+
+    def _queried(self, status):
+        if not self._active:
+            return   # closed before the answer came back
+        sa = status.get("autoloader", {}) or {}
         # Held so the head tiles can show what is already on each path.
         self._last_sa = dict(sa) if sa else {}
         self._apply_state(

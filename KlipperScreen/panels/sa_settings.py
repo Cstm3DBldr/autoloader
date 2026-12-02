@@ -7,6 +7,7 @@ import subprocess
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sa_button_style as _sbs
+import sa_subscription as _sasub
 import sa_ui_prefs     as _prefs
 from ks_includes.screen_panel import ScreenPanel
 
@@ -560,25 +561,18 @@ class Panel(ScreenPanel):
         sa = self._last_sa
         n  = sa.get("num_paths", 6)
         for i in range(n):
-            self._screen._ws.klippy.gcode_script(
+            _sasub.klippy_api(self._screen).gcode_script(
                 'SA_SET_MATERIAL TOOL=%d MATERIAL="" BRAND="" LINE="" '
                 'COLOR_NAME="" COLOR_HEX="" '
                 'LOAD_TEMP=200 UNLOAD_TEMP=185 PURGE_SPEED=5 PURGE_LENGTH=30' % i)
         self._screen.show_popup_message("All material profiles cleared", level=1)
 
-    def _query_sa(self):
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                return resp['status'].get('autoloader', {})
-        except Exception as e:
-            logger.warning("sa_settings: query failed: %s", e)
-        return {}
-
     def activate(self):
         self._stack.set_visible_child_name("main")
-        sa = self._query_sa()
+        _sasub.query_objects(self._screen, {"autoloader": None}, self._queried)
+
+    def _queried(self, status):
+        sa = status.get("autoloader", {}) or {}
         self._last_sa = sa
         self._populate_detail(sa)
 

@@ -48,6 +48,39 @@ class SAMotion:
         """Servo short name (last word of servo_name)."""
         return self.owner._servo_short_name()
 
+    _stop_on_endstop = None
+
+    def stop_on_endstop(self):
+        """The STOP_ON_ENDSTOP value meaning "home": 'home' or '1'.
+
+        Klipper 5a877d72 (Feb 2026) replaced the integers with words and made
+        `=1` a deprecation -- a warning Mainsail shows after every SA_HOME --
+        while every Klipper before it parses the value as an int and rejects
+        `=home` outright. So neither spelling works on both.
+
+        Decided from the API rather than a version string, which a fork or a
+        dirty tree does not carry: 57c2e0c9 added `probe_pos` to
+        ManualStepper.do_homing_move forty minutes after the words went in,
+        in the same series. Where it is present the words are; anywhere else
+        `1` still works, deprecated or not.
+        """
+        if SAMotion._stop_on_endstop is None:
+            value = '1'
+            try:
+                import inspect
+                ms = self.owner.printer.lookup_object(
+                    'manual_stepper %s' % self._owner_sel_name())
+                params = inspect.signature(
+                    type(ms).do_homing_move).parameters
+                if 'probe_pos' in params:
+                    value = 'home'
+            except Exception:
+                logging.exception("SAMotion: STOP_ON_ENDSTOP form unknown, "
+                                  "using 1")
+            SAMotion._stop_on_endstop = value
+            logging.info("SAMotion: STOP_ON_ENDSTOP=%s", value)
+        return SAMotion._stop_on_endstop
+
     # ══════════════════════════════════════════════════════════════════════════
     # Servo
     # ══════════════════════════════════════════════════════════════════════════
@@ -235,8 +268,8 @@ class SAMotion:
         # Fast approach
         sg = self._sel_sign()
         owner.gcode.run_script_from_command(
-            "MANUAL_STEPPER STEPPER=%s MOVE=%.1f SPEED=%.1f STOP_ON_ENDSTOP=1"
-            % (sn, sg * -(mt + 20.0), hs))
+            "MANUAL_STEPPER STEPPER=%s MOVE=%.1f SPEED=%.1f STOP_ON_ENDSTOP=%s"
+            % (sn, sg * -(mt + 20.0), hs, self.stop_on_endstop()))
         owner.gcode.run_script_from_command("M400")
         owner.gcode.run_script_from_command(
             "MANUAL_STEPPER STEPPER=%s SET_POSITION=0" % sn)
@@ -248,8 +281,8 @@ class SAMotion:
 
         # Slow re-approach
         owner.gcode.run_script_from_command(
-            "MANUAL_STEPPER STEPPER=%s MOVE=%.1f SPEED=%.1f STOP_ON_ENDSTOP=1"
-            % (sn, sg * -(bo * 4.0), hs / 4.0))
+            "MANUAL_STEPPER STEPPER=%s MOVE=%.1f SPEED=%.1f STOP_ON_ENDSTOP=%s"
+            % (sn, sg * -(bo * 4.0), hs / 4.0, self.stop_on_endstop()))
         owner.gcode.run_script_from_command("M400")
         owner.gcode.run_script_from_command(
             "MANUAL_STEPPER STEPPER=%s SET_POSITION=0" % sn)
@@ -422,6 +455,12 @@ class SAMotion:
             trig = hmove.homing_move(
                 [self._drv_sign() * distance_mm, 0., 0., 0.], speed,
                 probe_pos=True, triggered=True, check_triggered=False)
+            # Klipper 57c2e0c9 moved this out of ManualStepper.drip_move and
+            # into do_homing_move, which this bypasses. Without it the
+            # stepper's next_cmd_time is left behind the homing move, and the
+            # next drive move is queued in the past. On older Klipper the
+            # drip_move already did it and a second call is a no-op.
+            ms.sync_print_time()
         finally:
             owner._drive_speed_until = min(
                 owner._drive_speed_until,

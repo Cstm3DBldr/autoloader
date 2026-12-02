@@ -5,6 +5,7 @@ import logging
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import sa_button_style as _sbs
+import sa_subscription as _sasub
 from ks_includes.screen_panel import ScreenPanel
 
 logger = logging.getLogger('klipperscreen.sa_calibration_guide')
@@ -299,7 +300,7 @@ class Panel(ScreenPanel):
         return lbl
 
     def _send(self, widget, gcode):
-        self._screen._ws.klippy.gcode_script(gcode)
+        _sasub.klippy_api(self._screen).gcode_script(gcode)
 
     def _gcode(self, gcode):
         """Send a command that did not come from a button press.
@@ -308,11 +309,12 @@ class Panel(ScreenPanel):
         it with one argument passes the command as the widget and sends
         nothing at all.
         """
-        self._screen._ws.klippy.gcode_script(gcode)
+        _sasub.klippy_api(self._screen).gcode_script(gcode)
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def activate(self):
+        self._active = True
         sa = dict(self._printer.data.get("autoloader", {}))
 
         # Seed with a one-shot query. Moonraker delivers CHANGED fields only,
@@ -321,14 +323,16 @@ class Panel(ScreenPanel):
         # session until someone pages the guide. Without this the panel had no
         # step number, could not follow the printer, and sat on whatever page
         # it was showing while Mainsail moved on.
-        try:
-            resp = self._screen.apiclient.send_request(
-                "printer/objects/query?autoloader")
-            if resp and 'status' in resp:
-                sa.update(resp['status'].get('autoloader', {}) or {})
-        except Exception as e:
-            logger.warning("guide: seeding query failed: %s", e)
+        _sasub.query_objects(self._screen, {"autoloader": None},
+                             lambda status: self._seeded(sa, status))
 
+    def _seeded(self, sa, status):
+        # On a KlipperScreen without apiclient the answer arrives later. If
+        # the panel was left in the meantime, deactivate() has already closed
+        # the guide everywhere, and announcing it now would reopen it.
+        if not getattr(self, "_active", False):
+            return
+        sa.update(status.get("autoloader", {}) or {})
         self._last_sa   = dict(sa)
         self._num_paths = sa.get("num_paths", 6)
         self._stack.set_visible_child_name("pages")
@@ -347,6 +351,7 @@ class Panel(ScreenPanel):
         self._gcode("SA_GUIDE OPEN=1")
 
     def deactivate(self):
+        self._active = False
         # Leaving the panel closes the guide everywhere. One left open on a
         # screen nobody is looking at would keep reopening on the other.
         self._gcode("SA_GUIDE OPEN=0")
