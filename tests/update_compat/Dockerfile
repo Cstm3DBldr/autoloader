@@ -29,4 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       dbus dbus-x11 libsystemd-dev \
     && rm -rf /var/lib/apt/lists/*
 
+COPY entry.sh /usr/local/bin/sa-harness
+RUN sed -i 's/\r$//' /usr/local/bin/sa-harness && chmod +x /usr/local/bin/sa-harness
+
 WORKDIR /work

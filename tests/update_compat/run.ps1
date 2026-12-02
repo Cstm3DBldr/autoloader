@@ -40,8 +40,13 @@ if (-not $NoPull) {
     Write-Host "Copying the Voron's config (read-only) from $printer ..."
     $tmp = "$tgz.new"
     cmd /c "ssh -o BatchMode=yes -o ConnectTimeout=10 $printer `"tar czhf - -C ~/printer_data config`" > `"$tmp`" 2>NUL"
-    if ($LASTEXITCODE -eq 0 -and (Get-Item $tmp).Length -gt 10000) { Move-Item -Force $tmp $tgz }
-    else { Remove-Item -Force $tmp -ErrorAction SilentlyContinue; Write-Host "Printer not reachable - using the cached copy." }
+    # tar exits 1 for "a file changed or vanished while read" (the Voron has a
+    # dangling symlink in config/), so accept 0 or 1 if the archive reads back.
+    $pullRc = $LASTEXITCODE
+    $ok = $false
+    if ($pullRc -le 1 -and (Test-Path $tmp)) { tar -tzf $tmp config/printer.cfg *> $null; $ok = ($LASTEXITCODE -eq 0) }
+    if ($ok) { Move-Item -Force $tmp $tgz }
+    else { Remove-Item -Force $tmp -ErrorAction SilentlyContinue; Write-Host "Could not copy the config from the printer - using the cached copy." }
 }
 if (-not (Test-Path $tgz)) { Stop-WithMessage "No copy of the printer config, and the printer could not be reached." }
 
@@ -51,8 +56,9 @@ Write-Host "Building the test image..."
 docker build -q -t $image $here | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-WithMessage "docker build failed." }
 New-Item -ItemType Directory -Force (Join-Path $here "results") | Out-Null
-$inner = 'mkdir -p /work/harness && rsync -a --exclude results /repo/tests/update_compat/ /work/harness/ && find /work/harness -type f ! -name "*.tgz" -exec sed -i "s/\r$//" {} + && exec bash /work/harness/in_container.sh ' + $Stages
-docker run --rm -v "${repo}:/repo:ro" -v sa-update-compat-cache:/cache -v "$(Join-Path $here 'results'):/results" $image bash -c $inner
+$stageArgs = @()
+if ($Stages) { $stageArgs = $Stages.Trim() -split '\s+' }
+docker run --rm -v "${repo}:/repo:ro" -v sa-update-compat-cache:/cache -v "$(Join-Path $here 'results'):/results" $image sa-harness @stageArgs
 $rc = $LASTEXITCODE
 
 Write-Host ""

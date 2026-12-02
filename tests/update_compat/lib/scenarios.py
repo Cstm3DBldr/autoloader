@@ -325,6 +325,7 @@ FULL = [
      'COLOR_NAME="Test Red" COLOR_HEX=FF0000 LOAD_TEMP=210 UNLOAD_TEMP=190 '
      'PURGE_SPEED=5 PURGE_LENGTH=30', "ok", 30, "Path 3 profile set"),
     ("check:material", None, None),
+    ("check:heaters", None, None),
     ("SA_RESTORE_PROFILE TOOL=3", "any", 30, "already carries a profile"),
     ("SA_SET_STATE TOOL=4 STATE=empty", "ok", 30),
     ("SA_SET_STATE TOOL=4 STATE=low", "any", 30, "Only a loaded path can run low"),
@@ -390,6 +391,16 @@ def check_material(api):
         "has sa_material_3 = 'PLA'" if "sa_material_3 = 'PLA'" in vf else "missing")
 
 
+def check_heaters(api):
+    """The testkit's heater model: every heater off reads 25C. Checked rather
+    than assumed, because nothing else here would notice if it did not."""
+    st = api.query({"extruder": ["temperature", "target"],
+                    "heater_bed": ["temperature", "target"]})
+    temps = {k: round(v.get("temperature", -1), 1) for k, v in st.items()}
+    ok = bool(temps) and all(abs(t - 25.0) < 1.0 for t in temps.values())
+    return ok, "heater temperatures %s (model: 25C when off)" % temps
+
+
 def check_deprecations(api, ctx):
     """STOP_ON_ENDSTOP deprecations Klipper has recorded so far.
 
@@ -413,6 +424,7 @@ def run_steps(api, steps, logpath, restart, ctx):
             continue
         if cmd.startswith("check:"):
             fn = {"material": lambda a: check_material(a),
+                  "heaters": lambda a: check_heaters(a),
                   "deprecations": lambda a: check_deprecations(a, ctx)}[cmd[6:]]
             ok, detail = fn(api)
             results.append({"cmd": cmd, "expect": "ok",

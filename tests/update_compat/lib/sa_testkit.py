@@ -133,15 +133,25 @@ class SATestkit:
     def _home_end(self, hmove):
         pass
 
+    _heater_clock = 0.
+
     def _heater_tick(self, eventtime):
+        # In file-output mode the estimated print time does not advance, so a
+        # reading stamped with it arrives with zero elapsed time and the
+        # heater's smoothing never moves (seen: every heater stuck at 0C).
+        # Stamp readings on a clock of our own and set the smoothed value
+        # outright -- this is a model of a heater that is simply at target.
         try:
             pheaters = self.printer.lookup_object('heaters')
-            mcu = self.printer.lookup_object('mcu')
-            read_time = mcu.estimated_print_time(eventtime)
+            self._heater_clock += 0.25
             for name in pheaters.get_all_heaters():
                 h = pheaters.lookup_heater(name)
                 target = h.get_status(eventtime).get('target', 0.) or 0.
-                h.temperature_callback(read_time, target if target > 0 else 25.)
+                temp = target if target > 0 else 25.
+                h.temperature_callback(self._heater_clock, temp)
+                with h.lock:
+                    h.smoothed_temp = temp
+                    h.can_extrude = temp >= h.min_extrude_temp
         except Exception:
             logging.exception("sa_testkit: heater model")
         return eventtime + 0.25

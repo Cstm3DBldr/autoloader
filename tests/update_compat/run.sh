@@ -22,20 +22,26 @@ if [ $pull = 1 ]; then
     # -h follows the symlinks (mainsail.cfg, timelapse.cfg live outside config/).
     echo "Pulling a read-only copy of $PRINTER:~/printer_data/config ..."
     mkdir -p "$HERE/.cache/printer"
+    # tar exits 1 for "a file changed or vanished while read" -- on the Voron
+    # config/tapchanger is a dangling symlink and always does -- so accept 0
+    # or 1 and let the archive prove itself instead.
+    rc=0
     ssh -o BatchMode=yes -o ConnectTimeout=10 "$PRINTER" \
-        'tar czhf - -C ~/printer_data config' 2>/dev/null > "$HERE/.cache/printer/config.tgz.new" \
-        && mv "$HERE/.cache/printer/config.tgz.new" "$HERE/.cache/printer/config.tgz" \
-        || { rm -f "$HERE/.cache/printer/config.tgz.new";
-             echo "Could not reach $PRINTER - using the cached copy if there is one"; }
+        'tar czhf - -C ~/printer_data config' 2>/dev/null > "$HERE/.cache/printer/config.tgz.new" || rc=$?
+    if [ "$rc" -le 1 ] && tar -tzf "$HERE/.cache/printer/config.tgz.new" config/printer.cfg >/dev/null 2>&1; then
+        mv "$HERE/.cache/printer/config.tgz.new" "$HERE/.cache/printer/config.tgz"
+    else
+        rm -f "$HERE/.cache/printer/config.tgz.new"
+        echo "Could not copy the config from $PRINTER - using the cached copy if there is one"
+    fi
 fi
 [ -s "$HERE/.cache/printer/config.tgz" ] || { echo "No printer config cached and none pulled."; exit 1; }
 
-docker build -q -t "$IMAGE" "$HERE" >/dev/null
+# Git Bash hands out /c/... paths; give Docker Desktop C:\... ones.
+dpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi; }
+docker build -q -t "$IMAGE" "$(dpath "$HERE")" >/dev/null
 mkdir -p "$HERE/results"
 MSYS_NO_PATHCONV=1 docker run --rm \
-    -v "$REPO:/repo:ro" -v sa-update-compat-cache:/cache -v "$HERE/results:/results" \
-    "$IMAGE" bash -c '
-        mkdir -p /work/harness
-        rsync -a --exclude results /repo/tests/update_compat/ /work/harness/
-        find /work/harness -type f ! -name "*.tgz" -exec sed -i "s/\r$//" {} +
-        exec bash /work/harness/in_container.sh "$@"' _ "$@"
+    -v "$(dpath "$REPO"):/repo:ro" -v sa-update-compat-cache:/cache \
+    -v "$(dpath "$HERE/results"):/results" \
+    "$IMAGE" sa-harness "$@"

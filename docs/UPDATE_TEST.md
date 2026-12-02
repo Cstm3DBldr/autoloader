@@ -67,7 +67,132 @@ Every scenario runs two copies of the autoloader:
 
 ## Results
 
-RESULTS_TABLES
+From the final full run on 2026-12-02 (`tests/update_compat/results/summary.md`).
+It used the Voron's config as copied at 03:22, byte-identical to a fresh
+copy taken at 04:17.
+
+### Klipper
+
+Each full run is 54 steps:
+- **Read and record:** `SA_STATUS`, `SA_GUIDE` open/page/close, and
+  `SA_SET_MATERIAL`, checked both in the status object and in
+  variables.cfg.
+- **Refusals:** `SA_RESTORE_PROFILE` and `SA_SET_STATE … low` on a path
+  that cannot take them.
+- **Encoders and settings:** encoder query/watch, `SA_SET_CONFIG`, and
+  `SA_SET_DIRECTION` (a persisted write).
+- **Motion:** servo engage/disengage, both buzzes, `SA_TEST_ENDSTOP`,
+  `SA_HOME`, `SA_SELECT` twice, and a sensor-stopped `drive_to_sensor`
+  feed followed by two drive moves.
+- **Empty-path declines:** `SA_PARK` / `SA_LOAD` / `SA_FORM_TIP` /
+  `SA_RECOVER` / `SA_UNLOAD` on an empty path, each checked for its own
+  decline message.
+- **Calibrations:** every calibration and sensor test to its first prompt
+  and then aborted (servo, buzz check, entry and toolhead sensors, drive,
+  encoder, verify-feed, the full selector sweep, Bowden).
+- **Sensors:** an entry sensor flipped on and off under the state monitor.
+- **save_variables:** the race check.
+
+Any traceback, shutdown or hang fails a step whatever it expected.
+
+| Scenario | Autoloader | Starts | SA_ commands | Steps | STOP_ON_ENDSTOP deprecations | save_variables race |
+|---|---|---|---|---|---|---|
+| current | printer-dev | ready | 37/37 | 54/54 | 0 | OK (synchronous) |
+| current | branch | ready | 37/37 | 54/54 | 0 | OK (synchronous) |
+| **target** | printer-dev | ready | 37/37 | 54/54 | **1** | OK (synchronous) |
+| **target** | **branch** | ready | 37/37 | **54/54** | **0** | OK (synchronous) |
+| target, boards **not** reflashed | branch | ready | 37/37 | 6/6 (smoke) | 0 | — |
+| toolchanger 94756df on **current** Klipper | branch | **error**: `__init__() takes 4 positional arguments but 5 were given` | | | | |
+| target Klipper with **old** toolchanger a85befe | branch | **error**: `__init__() missing 1 required positional argument: 'param_helper'` | | | | |
+| master + toolchanger 94756df | branch | **error**: `__init__() takes from 3 to 4 positional arguments but 5 were given` (HomingViaProbeHelper, tool_probe_endstop.py:29) | | | | |
+| master, toolchanger removed | printer-dev | ready | 37/37 | 53/54 | **1** | **LOST** (threaded) |
+| master, toolchanger removed | branch | ready | 37/37 | 54/54 | 0 | OK (threaded) |
+
+The deprecation is Klipper's own config warning, the one Mainsail shows:
+"Value 'STOP_ON_ENDSTOP=1' in command 'MANUAL_STEPPER' is deprecated."
+
+"LOST" means printer-dev's `_persist_variables` value was missing from
+variables.cfg **and** from save_variables' memory afterwards. On master,
+`SAVE_VARIABLE` writes from a worker thread. The test holds that thread
+for half a second and calls `_persist_variables` from a reactor timer
+inside the window, which is how the state monitor calls it.
+
+"Master, toolchanger removed" is the Voron's config without the toolchanger
+and everything that needs it: the probe, QGL, bed mesh, the opt-in LED
+macros. It exists to answer whether the autoloader itself is ready for
+master once klipper-toolchanger catches up. It is.
+
+### Moonraker
+
+- **Current** (v0.9.3-128) and **master** (v0.11.0-10) both start with
+  Klippy ready, `sa_moonraker` loaded and no failed components.
+- **Every endpoint answers the same on both:**
+  - `GET /machine/autoloader/status`;
+  - `POST /machine/autoloader/set_material`, read back as PETG on path 2;
+  - `POST /machine/autoloader/home`;
+  - `/load` and `/unload` on an empty path;
+  - 400 for `/load` without a tool;
+  - `SA_STATUS` through `/printer/gcode/script`, visible in the gcode store.
+- **8/10 checks pass on each.** The other two are `brands` and `filaments`.
+  They answer 503 "sa_filament_db not available" on both versions, and on
+  the Voron itself today, so they are marked KNOWN (see the end).
+- **moonraker-env on master:** rebuilt from the Voron's freeze (pip 20.3.4)
+  and updated as the update manager does it. pip went to 25.2 first, then
+  the requirements installed cleanly on Python 3.9.
+
+### KlipperScreen
+
+| | KlipperScreen | Autoloader | Panels opened with data | gcode from a panel | Guide follows Mainsail | Autoloader tracebacks |
+|---|---|---|---|---|---|---|
+| current | v0.4.6-11 | printer-dev | 8/8 | yes | yes, 3.0 s | 0 |
+| current | v0.4.6-11 | branch | 8/8 | yes | yes, 3.0 s | 0 |
+| **target** | v0.4.7-240 | printer-dev | **5/8**: sa_settings, sa_config, sa_post_load never created | **no**: `'KlippyWebsocket' object has no attribute 'klippy'` | yes, 0.5 s | **25** (`_ws.klippy`) |
+| **target** | v0.4.7-240 | **branch** | **8/8** | yes | yes, 2.5 s | **0** |
+
+"With data" means:
+- the panel received the autoloader's 61 status fields;
+- the six-path table built (`sa_load_unload`);
+- the config values loaded (`sa_config`);
+- for `sa_main`, all six encoders.
+
+On the current version the branch sends exactly the queries printer-dev
+sends, the synchronous ones. Each panel received the same 61 fields, and
+the guide followed in the same 3.0 s.
+
+How the add-on ran:
+- **Current KlipperScreen:** `post_update.sh` applied our `screen.py` hook,
+  and `ks_addons_state.sh` returned 2.
+- **Master:** the hook stood aside for upstream's own. `ks_addons_state.sh`
+  returned 1 until `enable_addons: True` was set, then 0.
+  KlipperScreen logged "Addon loaded: sa_autoloader".
+- **KlipperScreen-env on master:** rebuilt from the Voron's freeze (pip
+  24.0), then the requirements installed cleanly on 3.9.
+
+### Hook scripts
+
+All 9 pass:
+- `ks_addons_state.sh` reads 2 on the current KlipperScreen, 1 on master
+  with the flag off, and 0 once it is on.
+- `patch_klipperscreen.sh` adds the hook on the current KlipperScreen. It
+  is idempotent, `--revert` restores the file byte for byte, and on master
+  it stands aside.
+- **A `git pull` of KlipperScreen over our patched `screen.py` is
+  refused.** After `--revert` the pull fast-forwards, and the copied
+  `sa_*` files do not block it.
+
+### MCU dictionaries
+
+Built from source:
+- **As flashed on the Voron** (v0.13.0-231, -253, -328): 106 commands
+  each.
+- **Reflashed to `b13ae529a`:** 114 commands.
+- **Reflashed to master:** 118 commands.
+
+The flashed builds match the printer's klippy.log exactly (137 messages
+for the Manta, 136 for the G0B1 boards, counting Klipper's two built-in
+ones). `b13ae529a` started on the 106-command dictionaries. Its config
+recorded no MCU-code deprecation, so it found every command it uses in
+the old firmware.
 
 ## Not proven here — needs the machine
 
@@ -77,7 +202,10 @@ Batch mode runs the host only, so nothing here proves anything about:
   real MCU clock. "Timer too close", CAN load and the MMB board's missing
   slack only show up on the printer. That includes whether the
   `drive_to_sensor` sync matters in practice: baseline and branch both run
-  clean here.
+  clean here. In both, the drive stepper's clock reads level with the
+  toolhead's after the homing move, on every Klipper version. The fix
+  follows upstream's own change and costs nothing; this test cannot show
+  the fault it guards against.
 - **Homing for real.** The selector endstop is a model (TRIGGERED at 0),
   and the homing moves "hit" at their end time. A real switch, real
   stallguard (SA_CALIBRATE_SELECTOR) and real Z/XY homing are untested.
@@ -111,7 +239,7 @@ Each step is chosen so the printer is never left on a combination that was
 not run here.
 
 1. **The autoloader first, on today's software.** The branch passed everything
-   on the current versions: Klipper 53/53, all 8 touchscreen panels, the
+   on the current versions: Klipper 54/54, all 8 touchscreen panels, the
    Moonraker endpoints, `post_update.sh`. Transpose it onto `printer-dev`
    as CLAUDE.md's cycle says. Run test list A. Nothing else changes yet,
    so a fault here is the branch's.

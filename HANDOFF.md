@@ -196,6 +196,26 @@ describe nothing themselves. Adding a step is one edit there, and
 
 ---
 
+## Printer-software update — tested off the printer, 2026-12-02
+
+Klipper, Moonraker, klipper-toolchanger and KlipperScreen are all far behind,
+and two of the updates would have broken things. **Branch `update-test`**
+(from printer-dev) carries the autoloader changes the update needs. It was
+proven in a Docker copy of the stack (`tests/update_compat/`, `run.ps1`)
+on the current and the target versions. The results, the update order and
+the on-machine test lists are in **`docs/UPDATE_TEST.md`**.
+
+In short:
+- **Klipper:** pin it to `b13ae529a`. Master breaks klipper-toolchanger.
+- **klipper-toolchanger:** `94756df`, in the same restart as Klipper.
+  Either one alone does not start.
+- **Reflash:** not needed.
+- **Moonraker:** master runs on the printer's Python 3.9.
+- **KlipperScreen:** updated by hand, since it has no Update Manager entry.
+  Revert our screen.py patch before the pull.
+
+Nothing on the Voron was changed by that work.
+
 ## Where things stand — 2026-10-11
 
 **`printer-dev` is well ahead of `dev` and `main`** — everything from
