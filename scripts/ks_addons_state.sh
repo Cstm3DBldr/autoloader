@@ -31,10 +31,12 @@ if ! grep -q "enable_addons" "${KS}/screen.py" 2>/dev/null; then
     exit 2
 fi
 
-# configparser-ish: a bare `enable_addons: True` under [main]. Accept the
-# spellings KlipperScreen's own settings UI writes.
-if grep -Eqi "^[[:space:]]*enable_addons[[:space:]]*[:=][[:space:]]*(true|1|yes)[[:space:]]*$" \
-        "${CONF}" 2>/dev/null; then
+# Read the flag the way KlipperScreen reads it. A grep of the whole file is not
+# that: KlipperScreen drops any line below its auto-generated block that lacks
+# the `#~#` prefix, and lets the block override the rest. install.sh used to
+# append the flag exactly there, and this grep then said ON while KlipperScreen
+# read OFF (2026-12-02). ks_addons_flag.py mirrors KlipperScreen's own parser.
+if python3 "$(dirname "$0")/ks_addons_flag.py" "${CONF}" get; then
     exit 0
 fi
 exit 1

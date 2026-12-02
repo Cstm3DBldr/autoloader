@@ -221,16 +221,15 @@ if [ "${KS_ADDON_STATE}" = "1" ]; then
 
     case "${KS_ANS}" in
         y|Y)
-            if grep -qE "^[[:space:]]*enable_addons[[:space:]]*[:=]" "${KS_CONF}" 2>/dev/null; then
-                # Present but not true -- rewrite that line rather than adding
-                # a second one, which configparser would read as a duplicate.
-                sed -i -E "s|^[[:space:]]*enable_addons[[:space:]]*[:=].*|enable_addons: True|" \
-                    "${KS_CONF}"
-            elif grep -qE "^\[main\]" "${KS_CONF}" 2>/dev/null; then
-                sed -i "0,/^\[main\]/s|^\[main\]|[main]\nenable_addons: True|" "${KS_CONF}"
-            else
-                printf '\n[main]\nenable_addons: True\n' >> "${KS_CONF}"
-            fi
+            # Written the way KlipperScreen reads it. This used to append
+            # `[main] enable_addons: True` to the end of the file when it had
+            # no [main] of its own -- below KlipperScreen's auto-generated
+            # block, where every line without the `#~#` prefix is dropped. So
+            # on a conf whose only [main] is in that block (the Voron's) it
+            # enabled nothing, and the state check, grepping the whole file,
+            # called it on (2026-12-02).
+            printf "          "
+            python3 "${INSTALL_PATH}/scripts/ks_addons_flag.py" "${KS_CONF}" set
             echo "          enabled — restart KlipperScreen for it to take effect"
             ;;
         *)
