@@ -552,6 +552,21 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
 ## Never verified
 
+- [ ] **SA_LOAD force-clears a piece in the toolhead (cfcd705, 2026-12-02).**
+      T0 after a bad ASA unload: entry Y, extruder N, toolhead Y. Two PLA
+      loads from KlipperScreen heated to 205C, seated the gear and stopped on
+      the remnant check with the filament still at the gate; the auto-park
+      had refused the insert. Now the load runs SA_RECOVER's push-through at
+      the hotter of the profile and the stashed one (250C here, ASA over
+      PLA's 205), then the normal purge dialog; the park no longer refuses.
+      Neither the 50mm watched blast nor the stash temperature has run on
+      the machine. Open question: is T0's reading a real ASA piece or the
+      ball stuck again (stuck on 2026-10-15; whether it was cleaned since is
+      unknown)? The force clear loads either way.
+      *Done when:* that T0 load ends loaded on all three sensors with the
+      purge running clean, and the auto-park is seen parking an insert in
+      this state.
+
 - [ ] **Recovery from a stopped load, unload or park (54b88a6).** Four power
       losses on 2026-10-10 brought every path back as whatever the monitor
       last wrote, because the sequences only set states in memory; T2 came

@@ -189,6 +189,15 @@ Full automated load sequence for path N:
     tries again at 50%, then 25%, of the toolhead speed; after three failures
     it stops and says so.
 
+**When something is already in the toolhead, the load clears it.** If the
+toolhead sensor reads filament but the extruder sensor (upstream of it) does
+not, the toolhead holds a broken piece, an old tip or a string, or the
+sensor is stuck. The load then runs the same push-through as `SA_RECOVER`:
+the new filament goes to the gears and pushes the piece out through the
+nozzle, heated to the hotter of the new profile and the one last cleared
+from that path, so an ASA piece ahead of PLA gets ASA's temperature. Built
+2026-12-02; not yet seen on the machine.
+
 ```
 SA_LOAD TOOL=0
 ```
@@ -686,4 +695,4 @@ The KlipperScreen panels are the strictest case — AGPL-3.0 — so anything
 derived from them carries that obligation regardless of what this file says.
 
 
-*Last updated: 2026-10-14 — SA_LOAD's fill check and three-try, slower-each-time retry.*
+*Last updated: 2026-12-02 — SA_LOAD force-clears a piece left in the toolhead.*

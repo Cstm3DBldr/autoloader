@@ -1,9 +1,11 @@
 # Runout recovery — a broken or exhausted path with filament still in the head
 
-**Status: design note. Nothing is built.** Written 2026-09-10 so the shape can
-be argued before any code exists, because this is the one routine in the
-project that deliberately pushes material of uncertain identity into a hot
-nozzle.
+**Status: built as `SA_RECOVER` (2026-09-12), and run by `SA_LOAD` since
+2026-12-02.** Written 2026-09-10 so the shape could be argued before any code
+existed, because this is the one routine in the project that deliberately
+pushes material of uncertain identity into a hot nozzle. Two of the decisions
+below were later reversed by Mike -- see **Changed 2026-12-02** at the end.
+The sections are kept as written so the reasoning stays visible.
 
 ## The scenario
 
@@ -110,3 +112,24 @@ of it.
   it as part of the routine.
 - Whether a failed recovery should leave the path `unknown` or `partial`. It is
   neither, really — there is filament in it that nobody can account for.
+
+## Changed 2026-12-02
+
+T0 held an ASA remnant (or a stuck ball sensor) after a bad unload: entry
+FILAMENT, extruder CLEAR, toolhead FILAMENT. A PLA load matched no branch,
+heated to PLA's 205C, seated the gear and stopped on the remnant check with
+the new filament still at the gate -- twice -- and the auto-park had refused
+the insert. Mike: "this is a use case for the force clear code ... this will
+be used to clear broken filament".
+
+- **Folded into the load, after all.** `SA_LOAD` in that sensor state runs
+  this routine and then ends like any load. Asking to load is the consent; the
+  operator is the one who put the new roll in. It is still never triggered
+  off a sensor edge: the monitor only announces the state.
+- **The stash is used without a confirmation step,** but only to raise the
+  temperature: the routine heats to the highest of `TEMP=`, the path's profile
+  and the stashed one. The reason for confirming was identity, and identity
+  only matters here through temperature, where hotter is the safe direction
+  (above). No profile and no stash still means no recovery.
+- A park no longer refuses in that state: the filament at the gate is
+  upstream of the extruder sensor, so feeding it forward a few cm is safe.
