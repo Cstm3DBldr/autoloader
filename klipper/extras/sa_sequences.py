@@ -47,12 +47,69 @@ class SASequences:
             return False
 
     def _is_printing(self):
-        """True if PRINT_START.printing variable is set."""
+        """True if PRINT_START.printing variable is set.
+
+        NOTE: on this printer nothing ever sets it True -- macros.cfg only
+        sets it False -- so this is False even mid-print, and every load,
+        unload and park runs the idle flow (2026-12-02). That flow has been
+        made safe for a paused print (_z_park, _print_paused) rather than
+        switching this to print_stats, because the mid-print branches it
+        gates have never run on this machine. See TODO.md.
+        """
         try:
             ps = self.owner.printer.lookup_object('gcode_macro PRINT_START')
             return bool(ps.variables.get('printing', False))
         except Exception:
             return False
+
+    def _print_paused(self):
+        """True while a print job is paused -- print_stats, not a macro
+        variable. A load or unload in a pause leaves the heater on: the
+        print resumes on it. On 2026-12-02 the load dialog's EXIT turned T1
+        off mid-pause and Mike reheated it by hand before RESUME."""
+        ps = self.owner.printer.lookup_object('print_stats', None)
+        if ps is None:
+            return False
+        try:
+            return ps.get_status(
+                self.owner.reactor.monotonic()).get('state') == 'paused'
+        except Exception:
+            return False
+
+    def _heater_off_unless_paused(self, gcmd, path):
+        """Turn the path's heater off, except during a paused print. Returns
+        the words for the console: 'heater off' or why it is still on."""
+        if self._print_paused():
+            return "heater left on — the print is paused and resumes on it"
+        self.owner.gcode.run_script_from_command(
+            "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
+            % self.owner._extruder_names[path])
+        return "heater off"
+
+    def _z_park(self):
+        """load_park_z, but never below where the nozzle already is.
+
+        The idle flow moved to an ABSOLUTE `G0 Z50`. It runs during a paused
+        print too (_is_printing is always False here), so on a print paused
+        above Z 50 that move went DOWN into the part. Mike's paused loads on
+        2026-12-02 were at Z 4.2 and 50.0, so it never bit. Gcode
+        coordinates, because the move it feeds is a G0.
+        """
+        owner = self.owner
+        z = float(owner.load_park_z)
+        try:
+            gm  = owner.printer.lookup_object('gcode_move')
+            cur = float(gm.get_status(
+                owner.reactor.monotonic())['gcode_position'][2])
+            th  = owner.printer.lookup_object('toolhead')
+            kin = th.get_kinematics().get_status(owner.reactor.monotonic())
+            max_z = float(kin.get('axis_maximum', [0, 0, 300])[2])
+            if cur + 2.0 > z:
+                z = min(cur + 2.0, max_z)
+        except Exception:
+            logging.exception("Autoloader: could not read Z for the park; "
+                              "using load_park_z")
+        return z
 
     def _current_tool(self):
         """Active toolchanger tool number, or -1."""
@@ -111,8 +168,9 @@ class SASequences:
                 "G0 X%.3f Y%.3f F5000"
                 % (owner.load_print_park_x, owner.load_print_park_y))
         else:
-            gcmd.respond_info("SA: Raising Z to %.1f and parking on cooling pad..." % owner.load_park_z)
-            owner.gcode.run_script_from_command("G0 Z%.3f F600" % owner.load_park_z)
+            z = self._z_park()
+            gcmd.respond_info("SA: Raising Z to %.1f and parking on cooling pad..." % z)
+            owner.gcode.run_script_from_command("G0 Z%.3f F600" % z)
             owner.gcode.run_script_from_command("PARK_ON_COOLING_PAD")
         owner.gcode.run_script_from_command("M400")
 
@@ -221,12 +279,11 @@ class SASequences:
         else:
             # Re-assert load height — macros below must not lower Z
             owner.gcode.run_script_from_command(
-                "G0 Z%.3f F600" % owner.load_park_z)
+                "G0 Z%.3f F600" % self._z_park())
             owner.gcode.run_script_from_command("M400")
-            gcmd.respond_info("SA: Turning off heater...")
-            owner.gcode.run_script_from_command(
-                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
-                % owner._extruder_names[path])
+            gcmd.respond_info(
+                "SA: %s." % self._heater_off_unless_paused(gcmd, path)
+                .capitalize())
             if after_unload:
                 # Nozzle is empty — park on cooling pad if enabled, else load position
                 if owner.cooling_pad_enabled:
@@ -1213,12 +1270,10 @@ class SASequences:
         if v == 'exit':
             owner.clear_cal_state()
             owner.motion.servo_disengage()
-            owner.gcode.run_script_from_command(
-                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
-                % owner._extruder_names[path])
+            heat = self._heater_off_unless_paused(gcmd, path)
             gcmd.respond_info(
-                "SA: Exited — servo disengaged, heater off. "
-                "Toolhead left in current position.")
+                "SA: Exited — servo disengaged, %s. "
+                "Toolhead left in current position." % heat)
             return
         elif v == 'more':
             f      = self._extrude_speed_mmm()
@@ -1284,12 +1339,10 @@ class SASequences:
 
         if v == 'exit':
             owner.motion.servo_disengage()
-            owner.gcode.run_script_from_command(
-                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
-                % owner._extruder_names[path])
+            heat = self._heater_off_unless_paused(gcmd, path)
             gcmd.respond_info(
-                "SA: Exited — servo disengaged, heater off. "
-                "Toolhead left in current position.")
+                "SA: Exited — servo disengaged, %s. "
+                "Toolhead left in current position." % heat)
             return
         elif v == 'load':
             self.do_load(gcmd, path)
