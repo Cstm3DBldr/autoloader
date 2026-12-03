@@ -376,20 +376,21 @@ class SASequences:
 
     def _remount_for_print(self, gcmd, path):
         """End an operation on the tool the print needs: T0 when idle; in a
-        pause, the tool the print paused on, with this path's heater back at
-        the print's target. A switch to T0 here docked a paused print's tool
-        on 2026-12-02 (see _note_pause)."""
+        pause, the tool the print paused on, every heater where the print
+        had it, and the print's tool AT temperature. A switch to T0 here
+        docked a paused print's tool on 2026-12-02 (see _note_pause).
+
+        Every heater, not just this path's: the emulator (2026-12-03) found
+        a reload through the dialogs -- unload T1, "load", then "load:3" --
+        left the print's T1 at 0 and RESUME refused with "Extrude below
+        minimum temp", and left T3 at its 205 load temperature for a print
+        that never uses it. Heaters first, so the pickup below waits at the
+        dock for the print's temperature and wipes on the way out."""
         owner = self.owner
         if not self._print_paused():
             owner.gcode.run_script_from_command("T0")
             return
-        name = owner._extruder_names[path]
-        target = self._pause_targets.get(name, 0.)
-        if target > 0.:
-            owner.gcode.run_script_from_command(
-                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%.0f" % (name, target))
-            gcmd.respond_info("SA: %s back to the print's %.0f°C."
-                              % (name, target))
+        self._restore_pause_heaters(gcmd)
         tool = self._pause_tool
         if tool is None:
             gcmd.respond_info(
@@ -402,6 +403,67 @@ class SASequences:
                 "SA: Remounting T%d — the tool the print paused on." % tool)
             owner.gcode.run_script_from_command("T%d" % tool)
             owner.gcode.run_script_from_command("M400")
+        self._wait_print_tool_hot(gcmd)
+
+    def _restore_pause_heaters(self, gcmd):
+        """Every extruder back to the target it had when the print paused.
+
+        An operation in a pause heats and cools whatever it needs along the
+        way -- an unload turns its heater off once the tip is clear, a
+        "load:N" answer switches paths -- and the print resumes on none of
+        that. What it resumes on is what it paused with."""
+        owner = self.owner
+        changed = []
+        now = owner.reactor.monotonic()
+        for name, target in sorted(self._pause_targets.items()):
+            try:
+                cur = float(owner.printer.lookup_object(name).get_status(
+                    now).get('target', 0.))
+            except Exception:
+                continue
+            if abs(cur - target) < 0.5:
+                continue
+            owner.gcode.run_script_from_command(
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%.0f" % (name, target))
+            changed.append("%s %.0f→%.0f°C" % (name, cur, target))
+        if changed:
+            gcmd.respond_info("SA: Heaters back to the paused print's: %s."
+                              % ", ".join(changed))
+
+    def _wait_print_tool_hot(self, gcmd):
+        """Wait for the mounted tool to reach the print's temperature.
+
+        RESUME does not wait: it un-retracts and prints at once, so a tool
+        still heating is refused as a cold extrusion or prints cold."""
+        owner = self.owner
+        tool = self._current_tool()
+        if not 0 <= tool < len(owner._extruder_names):
+            return
+        name = owner._extruder_names[tool]
+        target = self._pause_targets.get(name, 0.)
+        if target <= 0.:
+            return
+        gcmd.respond_info(
+            "SA: Waiting for T%d to reach the print's %.0f°C — RESUME does "
+            "not wait." % (tool, target))
+        owner.gcode.run_script_from_command(
+            "TEMPERATURE_WAIT SENSOR=%s MINIMUM=%.0f" % (name, target - 2.))
+
+    def _exit_in_pause(self, gcmd):
+        """EXIT during a paused print. The toolhead stays where it is, as
+        EXIT promises, but the heaters go back to the print's -- the
+        operation may have cooled the print's own tool -- and the operator
+        is told when the mounted tool is not the one the print paused on."""
+        if not self._print_paused():
+            return
+        self._restore_pause_heaters(gcmd)
+        tool, cur = self._pause_tool, self._current_tool()
+        if tool is not None and cur != tool:
+            gcmd.respond_info(
+                "SA: T%d is mounted, and the print paused on T%d. Mount T%d "
+                "before RESUME." % (cur, tool, tool))
+        else:
+            self._wait_print_tool_hot(gcmd)
 
     # ═══════════════════════════════════════════════════════════════════════════
     # Wiggle checks
@@ -1367,6 +1429,7 @@ class SASequences:
             gcmd.respond_info(
                 "SA: Exited — servo disengaged, %s. "
                 "Toolhead left in current position." % heat)
+            self._exit_in_pause(gcmd)
             return
         elif v == 'more':
             f      = self._extrude_speed_mmm()
@@ -1380,9 +1443,9 @@ class SASequences:
             target = _parse_target(n_str)
             if target is not None:
                 owner.clear_cal_state()
-                owner.gcode.run_script_from_command(
-                    "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
-                    % owner._extruder_names[path])
+                # Not a bare TARGET=0: in a pause this path may be the
+                # print's own tool (emulator, 2026-12-03).
+                self._heater_off_unless_paused(gcmd, path)
                 if action == 'load':
                     self.do_load(gcmd, target)
                 else:
@@ -1436,6 +1499,7 @@ class SASequences:
             gcmd.respond_info(
                 "SA: Exited — servo disengaged, %s. "
                 "Toolhead left in current position." % heat)
+            self._exit_in_pause(gcmd)
             return
         elif v == 'load':
             self.do_load(gcmd, path)

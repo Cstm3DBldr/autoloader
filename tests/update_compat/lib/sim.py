@@ -497,6 +497,102 @@ def sc_clean_nozzle(m):
     return checks
 
 
+def heater_state(m, names):
+    st = m.query({n: ["target", "temperature"] for n in names})
+    return {n: (st.get(n, {}).get("target"), round(st.get(n, {}).get(
+        "temperature", -1), 1)) for n in names}
+
+
+def sc_pause_dialogs(m):
+    """A whole reload in a pause, through the dialogs, on a tall print.
+
+    The print pauses in T1's section with the nozzle at ~Z72 -- above
+    load_park_z, so any absolute park would drop into the part. Then: unload
+    T1, answer "load" (reload the same path), and answer the load dialog
+    with "load:3" (load another path). Afterwards T1 must be mounted, at the
+    print's 220 AND at temperature (RESUME does not wait), every other
+    heater back where the print left it, and Z never below the paused
+    height. RESUME must print on T1 and the print must finish clean."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    lines = ["G90", "M83", "M104 T0 S220", "M104 T1 S220", "T0", "M109 S220"]
+    lines += square_layers(150, 150, 30, 2.0, 30, layer_h=2.0, w=0.3)       # to Z60
+    lines += ["T1", "M109 S220"]
+    lines += square_layers(150, 150, 30, 62.0, 1, layer_h=2.0, w=0.3)
+    lines += ["SIM_MARK TEXT=pause", "PAUSE"]
+    lines += square_layers(150, 150, 30, 64.0, 1, layer_h=2.0, w=0.3)
+    lines += ["T0"]
+    lines += square_layers(150, 150, 30, 66.0, 1, layer_h=2.0, w=0.3)
+    lines += ["M104 T0 S0", "M104 T1 S0"]
+    layers = [round(2.0 * (i + 1), 3) for i in range(33)]
+    write_gcode("sim_pause_tall.gcode", lines)
+    m.g("SIM_TRACE ON=1")
+    m.g("SDCARD_PRINT_FILE FILENAME=sim_pause_tall.gcode", 60)
+    st = m.wait_print(("paused", "complete", "error"), 300)
+    s0 = status(m)
+    checks.append(chk("print pauses on T1 above load_park_z",
+                      st == "paused" and s0["tool"] == 1 and s0["z"] > 60,
+                      "state %s %s" % (st, s0)))
+    if st != "paused":
+        return checks
+    m.g("SIM_MARK TEXT=ops_start")
+    m.g("SA_UNLOAD TOOL=1", 900)
+    m.g("SA_RESPOND VALUE=load", 900)
+    m.g("SA_RESPOND VALUE=load:3", 900)
+    m.g("SIM_MARK TEXT=ops_end")
+    s1 = status(m)
+    hs = heater_state(m, ["extruder", "extruder1", "extruder3"])
+    checks.append(chk("ends on T1", s1["tool"] == 1, str(s1)))
+    checks.append(chk("T1 at the print's 220 and hot (RESUME will not wait)",
+                      hs["extruder1"][0] == 220 and hs["extruder1"][1] >= 219,
+                      "heaters %s" % hs))
+    checks.append(chk("T3 back to what the print had (off)",
+                      hs["extruder3"][0] == 0, "heaters %s" % hs))
+    tr = m.trace()
+    ops, on = [], False
+    for r in tr:
+        if r.get("kind") == "event" and r.get("name") == "mark":
+            on = r.get("text") == "ops_start"
+        elif on and r.get("kind") == "move":
+            ops.append(r)
+    # Below the paused height only at the brush, which wipes at its own
+    # height by design; anywhere else a reload must stay up.
+    def at_brush(r):
+        return 30 <= r["x"] <= 85 and 340 <= r["y"] <= 356 and \
+            30 <= r["x0"] <= 85 and 340 <= r["y0"] <= 356
+    low = [r for r in ops if r["zp"] < s0["z"] - 1.0 and not at_brush(r)]
+    checks.append(chk("Z below the paused height only at the brush",
+                      bool(ops) and not low,
+                      "paused at Z%.2f; %d low moves away from the brush %s"
+                      % (s0["z"], len(low), [(r["x"], r["y"], r["zp"])
+                                             for r in low[:4]])))
+    m.g("RESUME", 120)
+    end = m.wait_print(("complete", "error", "cancelled"), 300)
+    checks.append(chk("print completes after RESUME", end == "complete",
+                      "print_stats %s" % end))
+    tr = m.trace()
+    after, first_tool = False, None
+    for r in tr:
+        if r.get("kind") == "event" and r.get("name") == "RESUME":
+            after = True
+        elif after and r.get("kind") == "move" and r["e"] > 0:
+            first_tool = r["tool"]
+            break
+    checks.append(chk("print resumes on T1", first_tool == 1,
+                      "first extrusion after RESUME by T%s" % first_tool))
+    wrong = sorted(set(r["zp"] for r in tr if r.get("kind") == "move"
+                       and r["e"] > 0 and r.get("print") == "printing"
+                       and all(abs(r["zp"] - z) > 0.01 for z in layers)))
+    checks.append(chk("every extrusion at its layer height", not wrong,
+                      "off-layer heights %s" % wrong[:8]))
+    hits = collisions(tr)
+    checks.append(chk("no travel through printed material", not hits,
+                      "%d: %s" % (len(hits), hits[:5])))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -538,6 +634,8 @@ SCENARIOS = {
                    "      G0 Z{z_in} F1500  ; back to the arrival height before "
                    "leaving the brush\n", "")),
         [("candidate", None, "pass")]),
+    "pause_dialogs": (sc_pause_dialogs, [("candidate", None, "pass"),
+                                         ("baseline", "origin/printer-dev", "bug")]),
     "pickup_wipe": (sc_pickup_wipe, [("candidate", None, "pass")]),
     "pickup_wipe_neg_no_climb": (negative(
         sc_pickup_wipe, "no travel through printed material",
