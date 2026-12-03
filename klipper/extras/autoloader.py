@@ -646,6 +646,16 @@ class Autoloader:
 
     def _state_monitor_tick(self, eventtime):
         try:
+            # What a paused print was using is noted by the first operation
+            # in the pause; once the print is not paused it no longer holds.
+            # Its own try: a failure here must not skip the runout checks.
+            try:
+                ps = self.printer.lookup_object('print_stats', None)
+                if ps is None or \
+                        ps.get_status(eventtime).get('state') != 'paused':
+                    self.sequences.forget_pause()
+            except Exception:
+                logging.exception("Autoloader: pause check failed")
             for i in range(self.num_paths):
                 if self.path_states[i] != self.STATE_UNKNOWN:
                     self._unknown_announced.discard(i)

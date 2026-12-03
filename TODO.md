@@ -126,7 +126,10 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       each step.
       *Done when:* all four are current or deliberately pinned (done), and the
       autoloader passes its load/unload/park/home/guide tests on them (home and
-      guide pass; load, unload and park wait for Mike).
+      guide pass; load, unload and park passed 2026-12-02 evening on path 0:
+      unload blast 1441mm at 160mm/s, load blast stopped at the extruder
+      sensor after 1501.5mm against 1509.8 calibrated, no Timer too close,
+      0 CAN errors).
 
 - [ ] **The new toolchanger forgets the mounted tool's offsets after ANY gcode
       error.** In 94756df, `gcode:command_error` sets the toolchanger to
@@ -165,6 +168,12 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       would enable mid-print branches (side park at load_print_park_x/y,
       RESUME from the park response) that have never run on this machine;
       that wants its own test.
+      **It creeps when idle (seen 2026-12-02 evening):** `cur + 2 > z` is
+      true at the park height itself, so every operation lifts 2mm from where
+      the last one stopped -- unload, park, load and the purge response went
+      Z 50 -> 52 -> 54 -> 56. Harmless until it reaches the top, but the rule
+      wanted is `max(load_park_z, cur)`: never below the nozzle, never
+      creeping. PAUSE already lifts 10mm off the part, so the +2 buys nothing.
       *Done when:* a load during a paused print above Z 50 rises instead of
       dropping, EXIT says "heater left on", and the print resumes without a
       manual reheat.

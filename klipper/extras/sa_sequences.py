@@ -31,6 +31,12 @@ class SASequences:
         # to the toolhead sensor and the fill + purge. 1.0 except on a load
         # retry, which slows each attempt down (LOAD_TRY_SPEEDS).
         self._load_speed = 1.0
+        # What the paused print was using, noted by the first operation in a
+        # pause (see _note_pause) and forgotten by the state monitor once the
+        # print is no longer paused: the tool to remount at the end, and each
+        # heater's target so a load never cools the print below it.
+        self._pause_tool = None
+        self._pause_targets = {}
 
     # ═══════════════════════════════════════════════════════════════════════════
     # Internal helpers
@@ -76,6 +82,53 @@ class SASequences:
         except Exception:
             return False
 
+    def _note_pause(self, gcmd):
+        """During a paused print, remember what the print was using --
+        once per pause, before anything changes it.
+
+        The tool comes back at the end (_restore_state), and the heater
+        targets set the floor for any heating (_heat_for_load). On
+        2026-12-02 a load on T2 in a pause docked T2 and picked up T0, and
+        heated T2 to its 205C PLA profile from the print's 220. RESUME would
+        have printed T2's part of the file with a cold T0.
+
+        An error in the pause leaves the toolchanger 'uninitialized' with no
+        tool, so ask it to detect the mounted one first -- no motion, the
+        same thing RESUME does.
+        """
+        if self._pause_tool is not None or not self._print_paused():
+            return
+        owner = self.owner
+        try:
+            tc = owner.printer.lookup_object('toolchanger', None)
+            if tc is not None and tc.get_status(
+                    owner.reactor.monotonic()).get('status') == 'uninitialized':
+                owner.gcode.run_script_from_command("INITIALIZE_TOOLCHANGER")
+        except Exception:
+            logging.exception("Autoloader: could not re-detect the tool in "
+                              "a pause")
+        tool = self._current_tool()
+        if tool < 0:
+            return
+        self._pause_tool = tool
+        now = owner.reactor.monotonic()
+        for name in set(owner._extruder_names):
+            try:
+                target = float(owner.printer.lookup_object(name)
+                               .get_status(now).get('target', 0.))
+            except Exception:
+                continue
+            self._pause_targets[name] = target
+        gcmd.respond_info(
+            "SA: Print paused on T%d — it is remounted when this finishes, "
+            "and no heater goes below the print's temperature." % tool)
+
+    def forget_pause(self):
+        """The print is no longer paused: nothing noted applies any more.
+        Called by the state monitor."""
+        self._pause_tool = None
+        self._pause_targets = {}
+
     def _heater_off_unless_paused(self, gcmd, path):
         """Turn the path's heater off, except during a paused print. Returns
         the words for the console: 'heater off' or why it is still on."""
@@ -94,6 +147,11 @@ class SASequences:
         above Z 50 that move went DOWN into the part. Mike's paused loads on
         2026-12-02 were at Z 4.2 and 50.0, so it never bit. Gcode
         coordinates, because the move it feeds is a G0.
+
+        No margin above the nozzle: it used to be current Z + 2, which is
+        true at the park height itself, so each operation lifted 2mm from
+        where the last stopped -- 50, 52, 54, 56 across one unload, park and
+        load (2026-12-02). PAUSE already lifts the nozzle off the part.
         """
         owner = self.owner
         z = float(owner.load_park_z)
@@ -104,8 +162,8 @@ class SASequences:
             th  = owner.printer.lookup_object('toolhead')
             kin = th.get_kinematics().get_status(owner.reactor.monotonic())
             max_z = float(kin.get('axis_maximum', [0, 0, 300])[2])
-            if cur + 2.0 > z:
-                z = min(cur + 2.0, max_z)
+            if cur > z:
+                z = min(cur, max_z)
         except Exception:
             logging.exception("Autoloader: could not read Z for the park; "
                               "using load_park_z")
@@ -154,6 +212,8 @@ class SASequences:
         place the check cannot be forgotten by the next one added.
         """
         owner = self.owner
+        # Before any tool switch: every routine comes through here first.
+        self._note_pause(gcmd)
         if not self._is_homed():
             gcmd.respond_info("SA: Printer not homed — running G28...")
             owner.gcode.run_script_from_command("G28")
@@ -260,6 +320,10 @@ class SASequences:
         if prof > temp:
             temp = prof
             why = "%s profile" % (owner.path_materials[path] or "path")
+        if self._print_paused():
+            printing = self._pause_targets.get(extruder_name, 0.)
+            if printing > temp:
+                temp, why = printing, "the paused print's temperature"
         gcmd.respond_info("SA: Heating %s to %.0f°C (%s)..."
                           % (extruder_name, temp, why))
         owner.gcode.run_script_from_command(
@@ -308,7 +372,36 @@ class SASequences:
                 if owner.cooling_pad_enabled:
                     gcmd.respond_info("SA: Parking on cooling pad...")
                     owner.gcode.run_script_from_command("PARK_ON_COOLING_PAD")
+            self._remount_for_print(gcmd, path)
+
+    def _remount_for_print(self, gcmd, path):
+        """End an operation on the tool the print needs: T0 when idle; in a
+        pause, the tool the print paused on, with this path's heater back at
+        the print's target. A switch to T0 here docked a paused print's tool
+        on 2026-12-02 (see _note_pause)."""
+        owner = self.owner
+        if not self._print_paused():
             owner.gcode.run_script_from_command("T0")
+            return
+        name = owner._extruder_names[path]
+        target = self._pause_targets.get(name, 0.)
+        if target > 0.:
+            owner.gcode.run_script_from_command(
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%.0f" % (name, target))
+            gcmd.respond_info("SA: %s back to the print's %.0f°C."
+                              % (name, target))
+        tool = self._pause_tool
+        if tool is None:
+            gcmd.respond_info(
+                "SA: The print is paused, and which tool it was using is not "
+                "known — leaving T%d mounted. Mount the print's tool before "
+                "RESUME." % self._current_tool())
+            return
+        if self._current_tool() != tool:
+            gcmd.respond_info(
+                "SA: Remounting T%d — the tool the print paused on." % tool)
+            owner.gcode.run_script_from_command("T%d" % tool)
+            owner.gcode.run_script_from_command("M400")
 
     # ═══════════════════════════════════════════════════════════════════════════
     # Wiggle checks
