@@ -477,6 +477,9 @@ All parameters are set in the `[autoloader]` section of `hardware.cfg`.
 | `stepper_timeout` | `120` | Seconds before idle steppers auto-disable |
 | `runout_timeout` | `10` | Seconds the entry sensor must read clear before a loaded path is declared empty and its filament profile wiped |
 | `material_select_timeout` | `60` | Seconds a filament profile may sit on an empty path before it is wiped (`0` disables) |
+| `flow_watch_window` | `50` | During a print, mm of commanded extrusion per flow judgement: the mounted tool's encoder against its extruder |
+| `flow_watch_warn` | `0.80` | Fraction of the commanded feed the encoder must see, or a warning (`flow_alert` in the status) |
+| `flow_watch_pause` | `0.50` | Below this two windows running, the print pauses, saying whether the roll ran out (entry sensor clear) or the tool is not feeding (grip, clog, spool drag). `0` never pauses |
 | `selector_max_travel` | `200.0` | Max mm for selector far-end detection / cal sweep |
 | `selector_homing_speed` | `50.0` | Homing approach speed (mm/s) |
 | `selector_homing_backoff` | `5.0` | Back-off distance before slow re-approach (mm) |
@@ -512,24 +515,18 @@ gcode:
 
 ### `SA_CLEAN_NOZZLE`
 
-Wipes the nozzle on your brush or cleaning pad. Called after the heater is commanded off but while the nozzle is still hot. **Do not change Z** — keep all moves at the current height so the autoloader can maintain `load_park_z`.
+Wipes the nozzle on your brush after a load, while the nozzle is still hot. The macro ships in `autoloader/macros.cfg`, which every update replaces — so set your brush **height** in `user.cfg`:
 
-A starter template is included in `autoloader/macros.cfg`. Customize the X/Y coordinates for your brush position:
-
-```gcode
+```ini
 [gcode_macro SA_CLEAN_NOZZLE]
-description: Wipe nozzle on brush pad. Called by autoloader after load/unload.
-gcode:
-    G90
-    G0 X80 Y350 F5000   ; approach brush
-    G0 X40 F5000        ; wipe pass 1
-    G0 X70 F5000
-    G0 X40 F5000        ; wipe pass 2
-    G0 X70 F5000
-    G0 X30 Y300 F5000   ; clear brush area
+variable_z: 10      # nozzle height at which it reaches the bristles
 ```
 
-Set `clean_nozzle_enabled: False` in `hardware.cfg` to skip nozzle wiping entirely.
+With `z` set, the nozzle crosses to the brush at the height it arrived at (after a load, `load_park_z`), drops to `z` there, wipes, and climbs back to its arrival height **before** it leaves — so a paused print is never crossed low. Tap crash detection, where the printer has it, is off for the wipe. `z` 0, the default, wipes at whatever height the nozzle is at, which after a load is above most brushes: set it.
+
+The X/Y strokes are the developer's brush at the back left (X40–80, Y348–350). To move them, copy the whole macro into `user.cfg`.
+
+Set `clean_nozzle_enabled: False` in `parameters.cfg` (or `user.cfg`) to skip nozzle wiping entirely.
 
 ---
 

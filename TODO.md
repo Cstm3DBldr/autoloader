@@ -234,6 +234,16 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       picked-up nozzle is at or above min_extrude_temp. The brush location
       moved into `_WIPE_NOZZLE`'s variables (x 80, y 350, z 10), and
       `_CLEAN_NOZZLE` now reads them too. Backups `*.2026-12-03-010356.bkp`.
+      **Proven in the emulator (tests/update_compat stage `sim`, branch
+      `emulator`, `pickup_wipe`):**
+      - It wipes every hot pickup at Z10, and no cold one.
+      - Crash detection is off while it brushes.
+      - It climbs over a 12mm part before leaving.
+      - Two broken copies (no climb; crash detection on) are each caught.
+      What the machine still has to show: the nozzle actually reaches the
+      bristles, and brushing does not trip Tap.
+      **And `SA_CLEAN_NOZZLE` is fixed** (8f9c10c, `variable_z`). On the
+      printer it needs `variable_z: 10` in user.cfg.
 
       **Why the docked nozzles ooze:** the slicer profile is set up as ONE
       nozzle fed six filaments (`single_extruder_multi_material = 1`,
@@ -250,7 +260,20 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 
 - [ ] **Watch flow during a print with the encoders (Mike, 2026-12-03:
       "we should be able to track run out and filament clogs based on these
-      findings").** Not built.
+      findings").** **BUILT 2026-12-03 (6a00837, branch `emulator`),
+      proven in the emulator, not on the machine.**
+      - What it is: `FlowWatch` in autoloader.py, `flow_watch_window`, `_warn`
+        and `_pause`.
+      - In the emulator:
+        - a healthy T1 was judged at 1.008 with no warning;
+        - T1 at 30% grip paused "T1 is not feeding" (printer-dev printed on
+          with no alarm);
+        - T1's roll running out flagged the path low, kept its profile, and
+          paused "roll has run out".
+      - The retraction unknown below is now measured on every load: the
+        toolhead wiggle reports what the encoder saw of a 5mm pull.
+      - *Done when:* a real print shows healthy tools judged near 1 with no
+        false warning, then one real slip or runout caught.
       - **The numbers make it feasible.** A healthy tool's encoder sees 0.94
         to 1.01 of the extruder's commanded length. T5's failure read 0.24.
         Compare each mounted tool's encoder with its extruder's forward
@@ -309,6 +332,17 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* a load during a paused print above Z 50 rises instead of
       dropping, EXIT says "heater left on", and the print resumes without a
       manual reheat.
+      **In the emulator (tests/update_compat stage `sim`, branch `emulator`), 2026-12-03:**
+      - 85abd99 holds: T1 stays mounted at 220, no creep, resumes on T1. The
+        tree before it reproduces all four faults (`pause_load`).
+      - **New bug found and fixed (4462ff6):** a reload through the dialogs
+        (unload, "load", then "load:3") left the print's T1 at 0, and RESUME
+        refused, cold. T3 was left at 205. Now every heater goes back to the
+        print's value and the tool waits until hot, since RESUME does not
+        wait. Paused at Z72, nothing went below that height except at the
+        brush (`pause_dialogs`).
+      - The Branch A wiggle no longer says "Possible jam"; it reports what
+        the encoder saw of its 5mm pull.
 
 - [ ] **Mounted nozzle dark during multi-tool prints (fixed 4441011, not
       yet seen).** `_SA_LED_ACTIVE` set it off, and every tool change runs
@@ -734,6 +768,13 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       **Seen 2026-10-13:** the auto-recovery on a real failure (T0 c4, 62% ->
       recovered -> c5 loaded 94%).
 
+      **Emulator, 2026-12-03:** a nozzle that passes 6mm3/s against the
+      fill's 10 fails try 1, recovers to the gate and loads on try 2 at 50%,
+      reporting a speed limit (`load_retry`). At 1.5mm3/s all three tries
+      fail, the heater ends off and the path reads `unknown`
+      (`load_retry_gives_up`). Seen on the way, not changed: the recovery
+      unload after a failed fill forms a tip and warns "check the toolhead
+      geometry", though the tip never reached the melt. It still parks.
 - [ ] **Toolhead LEDs: dark colours breathe to black, and half the heads
       sometimes do nothing.** Mike, 2026-10-12. Two separate things:
       1. *Dark colours go fully dark.* Why, in the code: the pulse is the
@@ -868,6 +909,10 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       either way, as designed.
       *Done when:* Mike confirms the purge colour, then this goes to dev.
 
+      **Emulator, 2026-12-03 (`force_clear`):** with a piece from just
+      above the toolhead sensor to the nozzle, the load names it, pushes it
+      out with the new strand, and ends loaded. The purge colour is still
+      the machine's to show.
 - [ ] **Recovery from a stopped load, unload or park (54b88a6).** Four power
       losses on 2026-10-10 brought every path back as whatever the monitor
       last wrote, because the sequences only set states in memory; T2 came
@@ -886,6 +931,10 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       past the extruder sensor (should refuse). *Done when:* each has been
       seen on the machine.
 
+      **Emulator, 2026-12-03 (`park_refuses_past_sensor`):** `SA_PARK`
+      with the tip past the extruder sensor refuses and moves nothing. The
+      restart-mid-operation case is not emulated; the model does not
+      survive a Klipper restart.
 - [ ] **The load blast stops on the extruder sensor (a1f186c).** Each
       extruder sensor pin is shared with an endstop on the drive motor, and
       the blast is a homing move capped at 110% of bowden_length_N, reporting
@@ -970,6 +1019,10 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* a print is running, the filament is pulled clear of a
       loaded path's entry sensor, and after the debounce the path reads `low`
       with its profile intact -- then feeding it back returns it to `loaded`.
+      **The creating branch has now run, in the emulator (tests/update_compat stage `sim`, branch `emulator`), 2026-12-03:** T1's roll ran
+      out under a print, the path read `low` with its PLA profile intact,
+      and the flow watch paused once the tail passed the encoder
+      (`flow_runout`). The machine run above is still what closes it.
 
 - [ ] **Mid-print runout is designed but not built** — `docs/RUNOUT_MIDPRINT.md`.
       Today a roll running out mid-print sets the path `empty` and wipes the

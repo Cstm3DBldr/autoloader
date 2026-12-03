@@ -112,9 +112,13 @@ knows what manual hooks to reapply.
   - Crash detection is off while it brushes.
   - It climbs back to the print's height before it leaves the brush.
   - `macros.cfg`: the brush location is `_WIPE_NOZZLE`'s `variable_x/y/z`
-    (80, 350, 10), and `_CLEAN_NOZZLE` reads them. The autoloader's own
-    `SA_CLEAN_NOZZLE` does NOT. It still wipes at the current Z, which is
-    load_park_z (50), above the brush (TODO.md).
+    (80, 350, 10), and `_CLEAN_NOZZLE` reads them.
+  - The autoloader's own `SA_CLEAN_NOZZLE` now takes `variable_z` from
+    `user.cfg`. Fixed on branch `emulator` (8f9c10c), not on the printer
+    yet. Its user.cfg needs `[gcode_macro SA_CLEAN_NOZZLE] variable_z: 10`.
+    That repeats `_WIPE_NOZZLE`'s z, and nothing can compare them: one is
+    the printer's own macros.cfg, the other its untracked user.cfg. Change
+    both. Until then the autoloader's clean wipes at Z50, above the brush.
 
 - **The 2026-12-02 software update** (Mike: "merge and update all files
   needed"). Each edited file has a `<file>.2026-12-02-HHMMSS.bkp` beside it.
@@ -583,7 +587,11 @@ is preserved in commits `0079f41` → `d48e0f2`.
 | `HANDOFF.md` | Shared memory between local and cloud sessions, because local `~/.claude` memory is invisible to a cloud one. Carries the access routes and the commands that actually get used (reading the printer's console straight out of Moonraker's gcode store, the two different service restarts, `scp -O`), the hardware and software topology, where things stand, and the forward-looking backlog that `TODO.md` does not cover — buffer/feed-assist, spool rewind, portability to other StealthChanger builds. **No secrets: every route is key-based or unauthenticated on the LAN.** `TODO.md` is what is broken; this is how the project works and what it is for |
 | `tests/test_generate_refresh.py` | `generate.py`'s refresh: a value that was only ever last run's default follows the template, a value the user chose stays, and a default that moved under a chosen value is reported. Plain `python3`, or pytest |
 | `tests/install_sandbox.sh` | **A fresh install, end to end, on the printer, touching nothing of it.** A fake `$HOME` is a machine that has never seen the project: Klipper, Moonraker, KlipperScreen and the config are copied in, nothing restarts, nothing is pulled. Three installs: defaults with no terminal, Update Manager answered no, LEDs plus the toolchange hook. Run against the pre-2026-10-09 installer it fails six checks; that is the point of it. `bash ~/autoloader/tests/install_sandbox.sh` -- it installs the repo's COMMITTED state, so push first |
-| `tests/update_compat/` | **The printer-software update, run off the printer.** A Debian 11 / Python 3.9 container (what the Voron runs) with the real Klipper host in file-output mode on the Voron's own config, real Moonraker with `sa_moonraker`, and real KlipperScreen on Xvfb with our panels installed by `post_update.sh`. It compares printer-dev against the working tree on the current and target versions, and on Klipper master. `run.ps1` on the PC; the only printer contact is a read-only `tar` of the config. Pinned versions in `versions.env`; what the test changes about the config is in `ADAPTATIONS` in `lib/scenarios.py`. See its README |
+| `tests/update_compat/` | **The printer-software update, run off the printer.** A Debian 11 / Python 3.9 container (what the Voron runs) with the real Klipper host in file-output mode on the Voron's own config, real Moonraker with `sa_moonraker`, and real KlipperScreen on Xvfb with our panels installed by `post_update.sh`. It compares printer-dev against the working tree on the current and target versions, and on Klipper master. `run.ps1` on the PC; the only printer contact is a read-only `tar` of the config. Pinned versions in `versions.env`; what the test changes about the config is in `ADAPTATIONS` in `lib/scenarios.py`. See its README. **Stage `sim` is the emulator (2026-12-03):**
+  - `lib/sa_filament_sim.py` models each path's filament, so the sensors and encoders follow real drive, selector, servo and extruder moves. It also models sensor-stopped blasts, the docked tool probes and the brush pressing Tap, and records every toolhead move.
+  - `lib/sim.py` runs gcode prints and autoloader sequences against it on the Voron's current software. It checks things like "never travels through printed material" and "resumes on the tool it paused on".
+  - A fix is proven as a difference: a tree from before it must reproduce the fault, and broken copies prove each check can fail.
+  - `bash tests/update_compat/run.sh --no-pull sim[:name,...]` |
 | `docs/UPDATE_TEST.md` | What that test proved for the 2026-12 update: what passed on the target and current versions, what only hardware can show, and the update order with the test list for the real printer |
 | `TODO.md` | Open work, and what proves each item done. Items a check already catches are listed for visibility only — `check_drift.py` goes green on its own and the file needs no edit. Anything nothing checks needs removing by hand |
 | `CLAUDE.md` | This file |
@@ -751,6 +759,9 @@ Single `[autoloader]` config section, single class instance, controls everything
 | `stepper_timeout` | 120 | Idle stepper auto-disable seconds; 0 disables auto-disable |
 | `runout_timeout` | 10 | Seconds the entry sensor must read clear before a loaded/partial path is declared empty and its filament profile wiped |
 | `material_select_timeout` | 60 | Seconds a profile may sit on an *empty* path with no filament before it is wiped; 0 disables. A path whose entry sensor sees filament keeps its profile until removal or a manual change |
+| `flow_watch_window` | 50 | Flow watch (`FlowWatch` in autoloader.py): mm of commanded extrusion per judgement of the mounted tool's encoder against its extruder, during a print only. Mike, 2026-12-03: "track run out and filament clogs" |
+| `flow_watch_warn` | 0.80 | Below this fraction, a console warning and `flow_alert`. Healthy tools measured 0.94-1.01; T5's slip read 0.24 |
+| `flow_watch_pause` | 0.50 | Below this twice running, PAUSE -- named "roll has run out" (entry clear) or "not feeding" (grip, clog, drag). 0 never pauses. Net-retracting samples count on neither side: the encoder has no direction |
 | `cooling_pad_enabled` | True | Call `PARK_ON_COOLING_PAD` after load/unload |
 | `clean_nozzle_enabled` | True | Call `SA_CLEAN_NOZZLE` before parking |
 | `selector_max_travel` | 200.0 | Max sweep distance (mm) for SA_CALIBRATE_SELECTOR auto-cal |
