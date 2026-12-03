@@ -161,6 +161,41 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       offsets (done), and nothing between prints moves on a stale tool. That
       second part waits until upstream keeps the transform through errors.
 
+- [ ] **Mouse Ear 2026-12-02 evening, as Mike saw it.**
+      - **T5:** only wispy strings.
+      - **T1 and T3:** a gap or thin start where they meet T0's top.
+      - **All tools:** strings everywhere; nozzles go into the dock dirty.
+
+      From klippy.log Stats, per tool window (`scratchpad print_stats.py`):
+      - **Motor commands were normal for T5:** its board's traffic matched
+        every tool, about 720 B/s.
+      - **T5 melted much less.** Heater power printing minus parked at 220:
+        T0-T4 +0.11 to +0.12, T5 only +0.07. Extruder config is
+        identical on all six, so this is physical: nozzle, gear grip or
+        drag.
+      - **The encoder record is gone.** The 18:52 restart reset its counts.
+
+      From the gcode:
+      - The outgoing tool stays at 220. Bambu emits
+        `M104 T<old> S220 N0 W` after each change.
+      - It retracts only ~1mm before docking.
+      - It primes ~1mm plus ~24mm on the tower after pickup.
+
+      Two more things:
+      - **`SA_CLEAN_NOZZLE` wipes at the current Z.** The autoloader keeps
+        that at load_park_z (50), whereas Mike's `_CLEAN_NOZZLE` drops to
+        Z10 first. If the brush is near Z10, every autoloader clean wipes
+        air. Ask Mike the brush height.
+      - **The T1 and T3 boundaries fit a gcode_z_offset that is too large:**
+        a gap when the tool starts, and a bulge when T0 returns (this
+        morning's report). The update did not change the offsets, and the
+        old and new toolchangers compute the same Z.
+
+      *Done when:*
+      - an encoder flow test on T5 against commanded settles slip or clog;
+      - a tools_calibrate run confirms or replaces T1 and T3's offsets;
+      - a pickup clean exists, if Mike wants one.
+
 - [ ] **The sequences never know a print is running.** `sa_sequences.py`'s
       `_is_printing()` reads `PRINT_START`'s `printing` variable, and this
       printer's macros.cfg only ever sets it False (lines 96, 148, 178) --
