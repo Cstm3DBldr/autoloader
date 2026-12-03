@@ -98,7 +98,8 @@ class FilamentSim:
         for name, fn in [('SIM_FILAMENT', self.cmd_FILAMENT),
                          ('SIM_TRACE', self.cmd_TRACE),
                          ('SIM_MARK', self.cmd_MARK),
-                         ('SIM_STATE', self.cmd_STATE)]:
+                         ('SIM_STATE', self.cmd_STATE),
+                         ('SIM_SLEEP', self.cmd_SLEEP)]:
             self.gcode.register_command(name, fn)
 
     # ── geometry, read from the autoloader at use (calibrations can change) ──
@@ -517,6 +518,16 @@ class FilamentSim:
                     f.write(json.dumps(rec) + '\n')
             gcmd.respond_info("sim: trace %d records -> %s"
                               % (len(self.trace), fn))
+
+    def cmd_SLEEP(self, gcmd):
+        """SIM_SLEEP S=seconds -- wall time, inside a print.
+
+        In file-output mode a print runs as fast as the host can plan it and
+        never yields long enough for a 1 Hz timer such as the autoloader's
+        state monitor to see it. Dropped between layers, this gives the
+        monitor real seconds of printing to watch."""
+        s = gcmd.get_float('S', 1.0, minval=0., maxval=30.)
+        self.reactor.pause(self.reactor.monotonic() + s)
 
     def cmd_MARK(self, gcmd):
         self._event('mark', text=gcmd.get('TEXT', ''))

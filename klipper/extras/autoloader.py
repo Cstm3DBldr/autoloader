@@ -56,6 +56,139 @@ from sa_motion      import SAMotion
 from sa_sequences   import SASequences
 from sa_calibration import SACalibration
 
+
+class FlowWatch:
+    """During a print, each mounted tool's encoder against its extruder.
+
+    Mike, 2026-12-03: "we should be able to track run out and filament clogs
+    based on these findings". The flow test that day: a healthy tool's
+    encoder sees 0.94 to 1.01 of what its extruder is told to feed, and T5's
+    failure read 0.24 -- wispy strings for its whole section of a print. Each
+    encoder is locked to its path and live all the time, so it sees what the
+    extruder actually pulls through the tube, not what it was told.
+
+    Every monitor tick (1 Hz) adds the extruder's forward travel and the
+    encoder's distance; once `flow_watch_window` mm have been commanded the
+    ratio is judged. Under `flow_watch_warn`: a warning. Under
+    `flow_watch_pause` twice running: PAUSE, named by the entry sensor --
+      - clear: the roll ran out, and the tail has passed the encoder;
+      - still seeing filament: grip, a clog or drag on the spool.
+    One window is never enough to stop a print.
+
+    Deliberate limits, all measured or still to be:
+      - Commanded travel is the toolhead's planned E, which can run up to a
+        second or two ahead of the motor. Over 50mm that is a few percent.
+      - A sample whose net E went backwards (a retraction) adds nothing on
+        either side: the encoder cannot tell direction, so counting the
+        retraction would count filament twice.
+      - Whether a 1-2mm retraction even reaches an encoder 1.4m up the tube
+        is not yet known. Each load's toolhead wiggle now reports what the
+        encoder saw of a 5mm pull, which is that measurement.
+    """
+
+    JUMP = 500.   # mm of E between two ticks: a reset, not extrusion
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.ratios = [None] * owner.num_paths
+        self.alert = ''
+        self._path = None
+        self._last_e = self._last_enc = None
+        self._cmd = self._seen = 0.
+        self._low_runs = 0
+        self._paused_for = None
+
+    def _reset(self, path=None, e=None, enc=None):
+        self._path, self._last_e, self._last_enc = path, e, enc
+        self._cmd = self._seen = 0.
+        self._low_runs = 0
+
+    def _active_path(self, toolhead):
+        try:
+            name = toolhead.get_extruder().get_name()
+            return self.owner._extruder_names.index(name)
+        except (ValueError, AttributeError):
+            return None
+
+    def tick(self, eventtime):
+        owner = self.owner
+        if not owner._is_printing():
+            self._reset()
+            self._paused_for = None
+            return
+        toolhead = owner.printer.lookup_object('toolhead')
+        path = self._active_path(toolhead)
+        if path is None:
+            self._reset()
+            return
+        e = toolhead.get_position()[3]
+        enc = owner._encoder_distance(path)
+        if enc is None:
+            self._reset()
+            return
+        if path != self._path or self._last_e is None:
+            self._reset(path, e, enc)
+            return
+        de = e - self._last_e
+        denc = abs(enc - self._last_enc)
+        self._last_e, self._last_enc = e, enc
+        if abs(de) > self.JUMP:
+            return            # E was reset under us (tool change, homing)
+        if de <= 0.:
+            return            # net retraction: counted on neither side
+        self._cmd += de
+        self._seen += denc
+        if self._cmd >= owner.flow_watch_window:
+            self._judge(path, eventtime)
+            self._cmd = self._seen = 0.
+
+    def _judge(self, path, eventtime):
+        owner = self.owner
+        ratio = self._seen / self._cmd
+        self.ratios[path] = round(ratio, 3)
+        if ratio >= owner.flow_watch_warn:
+            self._low_runs = 0
+            if self.alert.startswith('T%d ' % path):
+                self.alert = ''
+            return
+        runout = not owner._entry_sensor_active(path)
+        self._low_runs += 1
+        what = ("the roll has run out (entry sensor clear)" if runout else
+                "filament is still at the entry, so grip, a clog or drag")
+        self.alert = "T%d feeding %.0f%%: %s" % (path, ratio * 100., what)
+        owner.gcode.respond_info(
+            "SA: FLOW — T%d's encoder saw %.0f%% of the %.0fmm its extruder "
+            "fed; %s." % (path, ratio * 100., self._cmd, what))
+        if (owner.flow_watch_pause > 0. and ratio < owner.flow_watch_pause
+                and self._low_runs >= 2 and self._paused_for is None):
+            self._paused_for = path
+            if runout:
+                msg = ("T%d's roll has run out: its encoder stopped seeing "
+                       "filament while the extruder kept feeding. Load a new "
+                       "roll on path %d, then RESUME." % (path, path))
+            else:
+                msg = ("T%d is not feeding: its encoder saw %.0f%% of what "
+                       "the extruder pushed, twice running. Check the "
+                       "extruder tension, a partial clog, and drag on the "
+                       "spool, then RESUME." % (path, ratio * 100.))
+            owner.reactor.register_callback(
+                lambda et, m=msg: self._pause(m))
+
+    def _pause(self, msg):
+        """As Klipper's filament runout helper does it: tell pause_resume
+        first, so the print stops at once, then run PAUSE (the printer's
+        own macro: retract, lift, park)."""
+        owner = self.owner
+        try:
+            owner.printer.lookup_object('pause_resume').send_pause_command()
+            owner.gcode.respond_info("SA: PAUSED — " + msg)
+            owner.gcode.run_script("PAUSE\nM400")
+        except Exception:
+            logging.exception("Autoloader: flow watch could not pause")
+
+    def get_status(self):
+        return {'flow_ratio': list(self.ratios), 'flow_alert': self.alert}
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Autoloader
 # ══════════════════════════════════════════════════════════════════════════════
@@ -220,6 +353,14 @@ class Autoloader:
                                                        minval=0.5, maxval=120.0)
         self.material_select_timeout = config.getfloat('material_select_timeout', 60.0,
                                                        minval=0.)
+        # Flow watch (FlowWatch below): during a print, each mounted tool's
+        # encoder against how far its extruder was told to feed.
+        self.flow_watch_window = config.getfloat('flow_watch_window', 50.0,
+                                                 minval=10.)
+        self.flow_watch_warn   = config.getfloat('flow_watch_warn', 0.80,
+                                                 minval=0., maxval=1.)
+        self.flow_watch_pause  = config.getfloat('flow_watch_pause', 0.50,
+                                                 minval=0., maxval=1.)
         self.selector_max_travel     = config.getfloat('selector_max_travel',     200.0)
         self.selector_homing_speed   = config.getfloat('selector_homing_speed',    50.0)
         self.selector_homing_backoff = config.getfloat('selector_homing_backoff',   5.0)
@@ -641,6 +782,7 @@ class Autoloader:
         # before anything can be declared a runout.
         for i in range(self.num_paths):
             self._sensor_last_active_time[i] = now
+        self.flow_watch = FlowWatch(self)
         self._state_monitor_timer = self.reactor.register_timer(
             self._state_monitor_tick, now + 2.0)
 
@@ -835,6 +977,10 @@ class Autoloader:
         except Exception:
             logging.exception(
                 "Autoloader: state monitor tick failed (suppressed)")
+        try:
+            self.flow_watch.tick(eventtime)
+        except Exception:
+            logging.exception("Autoloader: flow watch tick failed")
         # 1 Hz check — runout detection latency is dominated by
         # runout_timeout_seconds anyway, so polling faster doesn't help.
         return eventtime + 1.0
@@ -2767,6 +2913,9 @@ class Autoloader:
         # own copy of the steps -- which is how two wizards came to show nine
         # when the chain had eleven.
         status['guide_pages'] = self.calibration.guide_pages(status)
+        fw = getattr(self, 'flow_watch', None)
+        if fw is not None:
+            status.update(fw.get_status())
         return status
 
     # ══════════════════════════════════════════════════════════════════════════

@@ -511,6 +511,12 @@ class SASequences:
         gcmd.respond_info(
             "SA: Wiggle check toolhead sensor path %d (%.1fmm retract)..."
             % (path, retract_mm))
+        enc = None
+        try:
+            enc = owner._encoder(path)
+            enc_before = enc.get_distance()
+        except Exception:
+            enc = None
 
         owner.gcode.run_script_from_command("M83")
         owner.gcode.run_script_from_command("G1 E-%.2f F300" % retract_mm)
@@ -518,6 +524,8 @@ class SASequences:
         owner.reactor.pause(owner.reactor.monotonic() + 0.2)
 
         still_triggered = owner._toolhead_sensor_active(path)
+        seen = (abs(enc.get_distance() - enc_before)
+                if enc is not None else None)
 
         # Push back
         owner.gcode.run_script_from_command("G1 E%.2f F300" % retract_mm)
@@ -525,9 +533,19 @@ class SASequences:
         owner.reactor.pause(owner.reactor.monotonic() + 0.2)
 
         if still_triggered:
+            # Expected, not a fault. With filament continuous to the nozzle
+            # the toolhead sensor sits tens of mm above the tip, so a 5mm
+            # pull never clears it. This used to say "Possible jam near
+            # sensor" on every loaded path (TODO.md, 2026-12-02). What the
+            # encoder saw is reported instead: whether a short retraction
+            # reaches an encoder 1.4m up the tube is an open question for
+            # watching flow during a print, and every load now measures it.
             gcmd.respond_info(
-                "SA: WARNING — toolhead sensor path %d still active after %.1fmm retract. "
-                "Possible jam near sensor — proceeding." % (path, retract_mm))
+                "SA: Toolhead sensor path %d reads filament through the "
+                "%.1fmm retract, as continuous filament should.%s"
+                % (path, retract_mm,
+                   "" if seen is None else
+                   " The encoder saw %.1fmm of it." % seen))
             return True
 
         re_triggered = owner._toolhead_sensor_active(path)

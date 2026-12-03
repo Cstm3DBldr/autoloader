@@ -468,7 +468,12 @@ def sc_clean_nozzle(m):
         return checks
     checks.append(chk("home", True, home(m)))
     m.g("SIM_TRACE ON=1")
-    m.g("SA_LOAD TOOL=2", 600)
+    _st, said = m.g("SA_LOAD TOOL=2", 600)
+    checks.append(chk("no false 'possible jam' on a loaded path",
+                      "Possible jam near sensor" not in said
+                      and "The encoder saw" in said,
+                      [l for l in said.splitlines() if "Toolhead sensor" in l
+                       or "toolhead sensor" in l][:2]))
     tr = m.trace()
     visits = [v for v in brush_visits(tr) if v["tool"] == 2]
     checks.append(chk("the wipe reaches the bristles (z 10)",
@@ -593,6 +598,105 @@ def sc_pause_dialogs(m):
     return checks
 
 
+def big_layers(x0, y0, size, z_from, n, layer_h=1.0, w=0.6, sleep=1.0):
+    """Layers that feed a lot (~60mm of filament each at the defaults),
+    with wall-time sleeps so the 1 Hz monitor watches the print."""
+    out = []
+    e_side = size * w * layer_h / FIL
+    for i in range(n):
+        z = round(z_from + i * layer_h, 3)
+        out += ["G1 X%.2f Y%.2f F12000" % (x0, y0), "G1 Z%.3f F1200" % z]
+        for dx, dy in ((size, 0), (size, size), (0, size), (0, 0)):
+            out += ["G1 X%.2f Y%.2f E%.4f F1500" % (x0 + dx, y0 + dy, e_side),
+                    "SIM_SLEEP S=%.2f" % sleep]
+        out += ["G1 Z%.3f F1200" % (z + 0.4)]
+    return out
+
+
+def flow_print(m, setup, name):
+    """T0 for two layers, then T1 for eight long layers after *setup* (gcode
+    lines run inside the print, at the change), then T0 again."""
+    lines = ["G90", "M83", "M104 T0 S220", "M104 T1 S220", "T0", "M109 S220"]
+    lines += square_layers(140, 140, 60, 0.3, 2, layer_h=0.3)
+    lines += ["T1", "M109 S220"] + setup + ["SIM_MARK TEXT=T1_section"]
+    lines += big_layers(140, 140, 60, 1.0, 8, sleep=1.5)
+    lines += ["T0"] + square_layers(140, 140, 60, 9.0, 1, layer_h=0.3)
+    lines += ["M104 T0 S0", "M104 T1 S0"]
+    write_gcode(name, lines)
+    m.g("SIM_TRACE ON=1")
+    m.api.output = []
+    m.g("SDCARD_PRINT_FILE FILENAME=%s" % name, 60)
+    st = m.wait_print(("paused", "complete", "error", "cancelled"), 900)
+    m.api.drain(1.0)
+    said = "\n".join(m.api.output)
+    al = m.query({"autoloader": ["flow_ratio", "flow_alert", "path_states",
+                                 "path_materials"]}).get("autoloader", {})
+    return st, said, al
+
+
+def sc_flow_healthy(m):
+    """Flow watch, healthy: T1 feeds at full grip through a long section.
+    No warning, no pause, and the recorded ratio is near 1."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    st, said, al = flow_print(m, [], "sim_flow_ok.gcode")
+    r = (al.get("flow_ratio") or [None, None])[1]
+    checks.append(chk("print completes", st == "complete", "print_stats %s" % st))
+    checks.append(chk("no flow warning", "FLOW" not in said,
+                      [l for l in said.splitlines() if "FLOW" in l][:2]))
+    checks.append(chk("T1's ratio was judged and is near 1",
+                      r is not None and r >= 0.9, "flow_ratio %s" % al.get("flow_ratio")))
+    return checks
+
+
+def sc_flow_slip(m):
+    """Flow watch, T1 slipping: its grip drops to 30% at the change (T5 read
+    24% on 2026-12-03). The print must pause, saying T1 is not feeding --
+    not that the roll ran out -- and T1's path must still be loaded."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    st, said, al = flow_print(m, ["SIM_FILAMENT TOOL=1 GRIP=0.3"],
+                              "sim_flow_slip.gcode")
+    r = (al.get("flow_ratio") or [None, None])[1]
+    checks.append(chk("the print pauses", st == "paused", "print_stats %s" % st))
+    checks.append(chk("says T1 is not feeding", "T1 is not feeding" in said,
+                      [l for l in said.splitlines() if "FLOW" in l or "PAUSED" in l][:3]))
+    checks.append(chk("T1's ratio reads the slip", r is not None and r < 0.5,
+                      "flow_ratio %s" % al.get("flow_ratio")))
+    checks.append(chk("path 1 still loaded (not a runout)",
+                      (al.get("path_states") or [None] * 2)[1] == "loaded",
+                      "path_states %s" % al.get("path_states")))
+    return checks
+
+
+def sc_flow_runout(m):
+    """Flow watch, T1's roll runs out mid-print: 40mm of filament left behind
+    the entry sensor at the change. The entry clears, the monitor flags the
+    path low and keeps its profile (stage 1 of docs/RUNOUT_MIDPRINT.md,
+    never verified until now); the tail then passes the encoder and the
+    print must pause saying the roll ran out."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    st, said, al = flow_print(m, ["SIM_FILAMENT TOOL=1 REMAINING=40"],
+                              "sim_flow_runout.gcode")
+    checks.append(chk("the print pauses", st == "paused", "print_stats %s" % st))
+    checks.append(chk("says the roll ran out", "roll has run out" in said,
+                      [l for l in said.splitlines() if "FLOW" in l or "PAUSED" in l
+                       or "LOW" in l][:4]))
+    checks.append(chk("path 1 flagged low", (al.get("path_states") or [None] * 2)[1]
+                      == "low", "path_states %s" % al.get("path_states")))
+    checks.append(chk("path 1 keeps its profile",
+                      (al.get("path_materials") or [None] * 2)[1] == "PLA",
+                      "path_materials %s" % al.get("path_materials")))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -634,6 +738,10 @@ SCENARIOS = {
                    "      G0 Z{z_in} F1500  ; back to the arrival height before "
                    "leaving the brush\n", "")),
         [("candidate", None, "pass")]),
+    "flow_healthy": (sc_flow_healthy, [("candidate", None, "pass")]),
+    "flow_slip": (sc_flow_slip, [("candidate", None, "pass"),
+                                 ("baseline", "origin/printer-dev", "bug")]),
+    "flow_runout": (sc_flow_runout, [("candidate", None, "pass")]),
     "pause_dialogs": (sc_pause_dialogs, [("candidate", None, "pass"),
                                          ("baseline", "origin/printer-dev", "bug")]),
     "pickup_wipe": (sc_pickup_wipe, [("candidate", None, "pass")]),
