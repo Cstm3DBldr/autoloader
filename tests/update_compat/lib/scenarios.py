@@ -543,9 +543,11 @@ def klipper_scenario(sc, variant):
                     return None
 
             steps = SMOKE if suite == "smoke" else FULL
+            # Both trees choose the form now: the baseline (printer-dev)
+            # carries stop_on_endstop() since update-test merged 2026-12-02,
+            # so "1 (hard-coded)" was an expectation of the old printer-dev.
             ctx = {"variant": variant,
-                   "stop_form": ("1 (hard-coded)" if variant == "baseline"
-                                 else "home" if rev in (K_TGT, K_MAS) else "1")}
+                   "stop_form": "home" if rev in (K_TGT, K_MAS) else "1"}
             res["steps"], api = run_steps(api, steps, logpath, restart, ctx)
             if api is not None:
                 cf = api.query({"configfile": ["warnings"]}).get("configfile", {})
