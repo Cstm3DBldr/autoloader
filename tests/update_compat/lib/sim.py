@@ -776,6 +776,38 @@ def sc_park_refuses_past_sensor(m):
     return checks
 
 
+def sc_force_clear(m):
+    """SA_LOAD force-clears a piece left in the toolhead (cfcd705).
+
+    Path 2: the new roll parked at the gate, and a piece in the toolhead from
+    3mm above the toolhead sensor to the nozzle -- on that sensor, short of
+    the extruder sensor. That is Branch D: entry + toolhead, no
+    extruder sensor. The load must push the piece out with the new filament,
+    end with the new strand at the nozzle, and call the path loaded."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    m.g("SIM_FILAMENT TOOL=2 STATE=parked REMNANT_FROM_TH=3")
+    m.g("SA_SET_STATE TOOL=2 STATE=unknown")
+    _st, said = m.g("SA_LOAD TOOL=2", 1800)
+    sim = m.query({"sa_filament_sim": ["paths"]}).get("sa_filament_sim", {})
+    p2 = (sim.get("paths") or [{}] * 3)[2] or {}
+    al = m.query({"autoloader": ["path_states"]}).get("autoloader", {})
+    checks.append(chk("takes the force-clear branch",
+                      "Force clearing" in said,
+                      [l for l in said.splitlines() if "toolhead sensor" in l][:1]))
+    checks.append(chk("the piece is pushed out", p2.get("remnant") is None,
+                      "remnant %s" % p2.get("remnant")))
+    checks.append(chk("the new strand reaches the nozzle",
+                      p2.get("tip") is not None and p2.get("tail") is None,
+                      "tip %s tail %s" % (p2.get("tip"), p2.get("tail"))))
+    checks.append(chk("path 2 loaded",
+                      (al.get("path_states") or [None] * 3)[2] == "loaded",
+                      "path_states %s" % al.get("path_states")))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -817,6 +849,7 @@ SCENARIOS = {
                    "      G0 Z{z_in} F1500  ; back to the arrival height before "
                    "leaving the brush\n", "")),
         [("candidate", None, "pass")]),
+    "force_clear": (sc_force_clear, [("candidate", None, "pass")]),
     "load_retry": (sc_load_retry, [("candidate", None, "pass")]),
     "load_retry_gives_up": (sc_load_retry_gives_up, [("candidate", None, "pass")]),
     "park_refuses_past_sensor": (sc_park_refuses_past_sensor,

@@ -54,7 +54,7 @@ INF = float('inf')
 
 class Strand:
     __slots__ = ('tip', 'tail', 'grip', 'jam', 'enc_acc', 'enc_state',
-                 'pulses', 'flow_limit')
+                 'pulses', 'flow_limit', 'remnant')
 
     def __init__(self):
         self.tip = None        # None = no filament in the path at all
@@ -62,6 +62,10 @@ class Strand:
         self.grip = 1.0
         self.jam = None
         self.flow_limit = 0.   # mm3/s the nozzle passes; 0 = no limit
+        # A loose piece left in the toolhead, [lo, hi] along the path: a
+        # broken end, an old tip. Sensors see it; the extruder grips it only
+        # while it spans the gear nip; the strand behind pushes it.
+        self.remnant = None
         self.enc_acc = 0.
         self.enc_state = 0
         self.pulses = 0
@@ -306,7 +310,10 @@ class FilamentSim:
                 s = self.paths[p]
                 g = self.geom(p)
                 if not s.spans(g['nip']):
-                    continue          # the extruder's gears hold nothing
+                    r = s.remnant
+                    if r is not None and r[0] < g['nip'] <= r[1] and de > 0:
+                        self._push_remnant(p, de)   # it grips the piece
+                    continue          # the extruder's gears hold no strand
                 if self._drive_engaged and self._carriage_path() == p:
                     continue          # sync push: the drive sets the motion
                 if de > 0:
@@ -334,6 +341,9 @@ class FilamentSim:
         if s.jam is not None and new_tip > s.jam and delta > 0:
             new_tip = max(s.tip, s.jam)
         moved = new_tip - s.tip
+        if s.remnant is not None and delta > 0 and new_tip > s.remnant[0]:
+            # the strand reaches the piece and pushes it ahead of itself
+            self._push_remnant(p, new_tip - s.remnant[0])
         if new_tip > g['nozzle']:
             # pushed out of the nozzle: extruded, the strand gets shorter
             extruded = new_tip - g['nozzle']
@@ -355,6 +365,14 @@ class FilamentSim:
         if hi > lo:
             self._pulse(p, hi - lo)
         self._update_sensors(p)
+
+    def _push_remnant(self, p, d):
+        s = self.paths[p]
+        g = self.geom(p)
+        lo, hi = s.remnant[0] + d, min(s.remnant[1] + d, g['nozzle'])
+        s.remnant = None if lo >= g['nozzle'] else [lo, hi]
+        if s.remnant is None:
+            self._event('remnant_cleared', path=p)
 
     def _pulse(self, p, dist):
         s = self.paths[p]
@@ -389,7 +407,8 @@ class FilamentSim:
             obj = self._sensor_obj(names[p])
             if obj is None:
                 continue
-            want = bool(s.spans(pos))
+            want = bool(s.spans(pos)) or (
+                s.remnant is not None and s.remnant[0] < pos <= s.remnant[1])
             rh = obj.runout_helper
             if bool(rh.filament_present) != want:
                 rh.note_filament_present(now, want)
@@ -515,6 +534,14 @@ class FilamentSim:
             s.tail = g['entry'] - rem
         s.grip = gcmd.get_float('GRIP', s.grip)
         s.flow_limit = gcmd.get_float('FLOW_LIMIT', s.flow_limit)
+        rem = gcmd.get_float('REMNANT', None)
+        if rem is not None:
+            # a piece this long, ending at the nozzle
+            s.remnant = None if rem <= 0 else [g['nozzle'] - rem, g['nozzle']]
+        rem_th = gcmd.get_float('REMNANT_FROM_TH', None)
+        if rem_th is not None:
+            # a piece from this far above the toolhead sensor to the nozzle
+            s.remnant = [g['th_sensor'] - rem_th, g['nozzle']]
         jam = gcmd.get('JAM_AT', None)
         if jam is not None:
             s.jam = None if jam.lower() == 'none' else float(jam)
@@ -554,7 +581,8 @@ class FilamentSim:
         for p in range(len(self.paths)):
             s = self.paths[p]
             out[p] = {'tip': s.tip, 'tail': None if s.tail == -INF else s.tail,
-                      'grip': s.grip, 'jam': s.jam, 'pulses': s.pulses}
+                      'grip': s.grip, 'jam': s.jam, 'pulses': s.pulses,
+                      'remnant': s.remnant}
         out['mounted'] = self.mounted()
         out['drive_engaged'] = self._drive_engaged
         out['carriage_path'] = self._carriage_path()
@@ -567,7 +595,8 @@ class FilamentSim:
                 'drive_engaged': self._drive_engaged,
                 'paths': [{'tip': s.tip,
                            'tail': None if s.tail == -INF else s.tail,
-                           'pulses': s.pulses} for s in self.paths]}
+                           'pulses': s.pulses, 'remnant': s.remnant}
+                          for s in self.paths]}
 
 
 def load_config(config):
