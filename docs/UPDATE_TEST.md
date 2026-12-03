@@ -369,11 +369,40 @@ Mainsail's own path: a baby-step, `Z_OFFSET_APPLY_PROBE`, `SAVE_CONFIG`.
 where KlipperScreen drops it whenever the conf has no `[main]` of its own. Fixed
 in 6293ebb with `scripts/ks_addons_flag.py`.
 
-**Not yet run (Mike paused motion):**
-- servo engage/disengage;
-- `SA_PARK`;
-- a full `SA_UNLOAD` + `SA_LOAD`, whose blast is the `drive_to_sensor` move;
-- a real print with toolchanges, and one paused with a load and resumed.
+**The rest, the same evening** (after a Klipper `RESTART` discarded the
+staged T1 test value: T1 back at 0.365, nothing pending):
+- `SA_ENGAGE` went to 100°, `SA_DISENGAGE` to 10°.
+- `SA_UNLOAD TOOL=0`:
+  - formed the tip at 165°C;
+  - blast-retracted 1441mm at 160mm/s;
+  - parked 5.0mm before the encoder.
+- `SA_PARK TOOL=0` fed forward and parked at the same 5.0mm.
+- `SA_LOAD TOOL=0`:
+  - the blast (the `drive_to_sensor` move) stopped at the extruder sensor
+    after 1501.5mm, against 1509.8 calibrated;
+  - the sync feed reached the toolhead sensor in 50mm;
+  - fill + purge, with the encoder at 94%;
+  - then the clean-and-park.
+- **Mouse Ear (Bambu Studio, all six tools) printed to completion.**
+  - 12 tool changes, each ready again within 40s.
+  - T2's Z offset was live while it printed: toolhead − gcode Z = +0.44,
+    which is 0.4175 plus the bed mesh.
+- **Paused on T2 at Z 7.2, then a refused command (`G1 X9999`).** The
+  toolchanger went `uninitialized` with no tool. `RESUME` printed its
+  re-detect line, found T2 by its probe, and the print went on at the same
+  +0.44.
+- No Timer too close. CAN rx/tx errors and retries 0 on all eight boards.
+
+**Found doing it:**
+- **A load in a pause docks the print's tool.** The T2 load inside that pause
+  purged, cleaned, then swapped to T0, because `_restore_state` always ended
+  with `T0`. It also heated T2 from the print's 220 to its 205 profile. T2
+  was remounted by hand for the resume. Fixed in 85abd99, untested.
+- **Z creep.** Each operation lifted 2mm from where the last stopped. Fixed
+  in 85abd99, untested.
+- **Bambu's spiral Z-hop is skipped.** `G17` / `G3` are unknown, because
+  there is no `[gcode_arcs]` on this printer. Two per Mouse Ear, 8 in the
+  logs. Not the update's doing.
 
 ## Found on the way — not the update's doing
 

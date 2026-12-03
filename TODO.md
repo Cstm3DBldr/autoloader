@@ -57,8 +57,8 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* the next print needs no baby-step, and the two-color print
       says whether the bulge is a tool's `gcode_z_offset`.
 
-- [ ] **UPDATED on the printer 2026-12-02. Motion tests are half done:
-      Mike paused them ("no more motion test till i return").**
+- [ ] **UPDATED on the printer 2026-12-02. Motion tests DONE the same
+      evening; only the paused-load fix (85abd99) still wants its print.**
       Versions now:
       - Klipper `b13ae529a`, pinned. It is behind master on purpose, so
         **never take Update Manager's Klipper update.**
@@ -78,15 +78,21 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - SA_HOME with no deprecation warning, and SA_SELECT on all six lanes.
       - CAN error counters at zero, with no Timer too close.
 
-      **Still to run with Mike back:**
+      **Evening, after Mike returned:**
       - SA_ENGAGE / SA_DISENGAGE.
-      - SA_PARK.
-      - A full SA_UNLOAD + SA_LOAD on one path. Its blast is the
-        `drive_to_sensor` move the branch's `sync_print_time` fix guards;
-        watch for Timer too close.
-      - A real print with toolchanges, and one with a pause + load + RESUME.
+      - SA_UNLOAD, SA_PARK and SA_LOAD on path 0. The load's blast is the
+        `drive_to_sensor` move: 1501.5mm at 160mm/s, with no Timer too
+        close.
+      - Mouse Ear printed to completion: all six tools, 12 changes.
+      - Paused on T2, with a refused command, a load, then RESUME, on the
+        right offsets.
 
-      Until then, as it was before:
+      **Left:** prove 85abd99 in a pause, which needs the bed cleared:
+      - a load on the paused tool keeps it mounted, at the print's
+        temperature;
+      - a load on another path remounts the paused tool.
+
+      Before the update:
       Klipper v0.13.0-411 (426 behind), Moonraker v0.9.3-128 (66),
       klipper-toolchanger a85befe (40), KlipperScreen v0.4.6-11 (357).
       KlipperScreen backed up first: `~/printer-backups/` and the PC's
@@ -140,8 +146,11 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - **During a pause** that meant a refused command (a load that
         declines, a typo) resumed the print without the offsets. Up to
         1.1mm in X and 0.47mm in Z on this machine. `RESUME` now
-        re-initializes first, and refuses with no tool. Seen working
-        without motion; not yet in a real paused print.
+        re-initializes first, and refuses with no tool. **Seen working in
+        a real paused print 2026-12-02:** paused on T2, `G1 X9999` left the
+        toolchanger uninitialized, RESUME re-detected T2 and the print
+        went on at T2's Z offset (toolhead − gcode Z +0.44 before and
+        after).
       - **Between prints** it still applies. After any error, moves on a
         non-T0 tool are off by its offsets until the next T command or
         `INITIALIZE_TOOLCHANGER`.
@@ -149,7 +158,8 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         mid-print ends the print.
 
       *Done when:* a paused print with a refused command resumes on the right
-      offsets, or upstream keeps the transform through errors.
+      offsets (done), and nothing between prints moves on a stale tool. That
+      second part waits until upstream keeps the transform through errors.
 
 - [ ] **The sequences never know a print is running.** `sa_sequences.py`'s
       `_is_printing()` reads `PRINT_START`'s `printing` variable, and this
@@ -168,7 +178,22 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       would enable mid-print branches (side park at load_print_park_x/y,
       RESUME from the park response) that have never run on this machine;
       that wants its own test.
-      **It creeps when idle (seen 2026-12-02 evening):** `cur + 2 > z` is
+      **A load in a pause docked the print's tool (seen 2026-12-02
+      evening).**
+      - What happened: a load on T2, paused mid-print, purged, cleaned,
+        then ran `_restore_state`'s trailing `T0`, which docked T2 and
+        picked up T0. It also heated T2 from the print's 220 to its 205
+        profile. RESUME would have printed T2's part of the file with a
+        cold T0.
+      - The fix, 85abd99 (untested): the first operation in a pause notes
+        the tool and the heater targets, and the end remounts that tool at
+        the print's temperature.
+      - Still open: the EXIT answers leave whatever is mounted, by design.
+      - Also seen: Branch A's toolhead wiggle warns "still active after 5mm
+        retract" on every loaded path. Continuous filament never clears that
+        sensor on a 5mm pull, so the warning is noise.
+      **It creeps when idle (seen 2026-12-02 evening; fixed 85abd99,
+      untested):** `cur + 2 > z` is
       true at the park height itself, so every operation lifts 2mm from where
       the last one stopped -- unload, park, load and the purge response went
       Z 50 -> 52 -> 54 -> 56. Harmless until it reaches the top, but the rule
