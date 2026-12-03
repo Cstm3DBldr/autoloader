@@ -34,6 +34,55 @@ import scenarios as S  # noqa: E402
 from klippy_api import KlippyAPI  # noqa: E402
 
 GCODES = S.PD + "/gcodes"
+
+# Edits planned for the printer's own (untracked) config, applied to the test
+# copy until they are on the printer -- then the pulled config already has
+# them and these are skipped. (file relative to config/, marker, text)
+PRINTER_EDITS = [
+    ("autoloader/user.cfg", "variable_z: 10",
+     "\n# >>> brush (2026-12-03): the autoloader's post-load wipe reaches the\n"
+     "# bristles. The same height as _WIPE_NOZZLE's variable_z in macros.cfg\n"
+     "# -- change both.\n"
+     "[gcode_macro SA_CLEAN_NOZZLE]\n"
+     "variable_z: 10\n"),
+]
+
+
+GENERATED = ("pin_aliases.cfg", "hardware.cfg", "parameters.cfg")
+
+
+def sync_tracked_cfgs(variant_tree, cfgdir):
+    """What post_update.sh does on the printer: the tree's tracked cfgs over
+    the pulled ones, so a cfg change is what gets tested. The three files the
+    installer generates keep the printer's copies -- they carry its tuned
+    values, and post_update regenerates rather than copies them there."""
+    import glob
+    src = os.path.join(WORK, "autoloader-" + variant_tree, "autoloader")
+    out = []
+    for f in sorted(glob.glob(os.path.join(src, "*.cfg"))):
+        base = os.path.basename(f)
+        if base in GENERATED:
+            continue
+        shutil.copy(f, os.path.join(cfgdir, "autoloader", base))
+        out.append(base)
+    ex = os.path.join(cfgdir, "autoloader", "examples")
+    os.makedirs(ex, exist_ok=True)
+    for f in glob.glob(os.path.join(src, "examples", "*.cfg")):
+        shutil.copy(f, ex)
+    return out
+
+
+def apply_printer_edits(cfgdir):
+    done = []
+    for rel, marker, text in PRINTER_EDITS:
+        p = os.path.join(cfgdir, rel)
+        cur = open(p).read() if os.path.exists(p) else ""
+        if marker in cur:
+            continue
+        with open(p, "a") as f:
+            f.write(text)
+        done.append(rel)
+    return done
 FIL = 2.405      # mm2, 1.75mm filament
 
 
@@ -67,6 +116,8 @@ class Machine:
         pd = os.path.join(self.run_dir, "printer_data")
         S.extract_config(pd)
         self.cfgdir = os.path.join(pd, "config")
+        self.synced = sync_tracked_cfgs(variant_tree, self.cfgdir)
+        self.printer_edits = apply_printer_edits(self.cfgdir)
         if mutation:
             mutation(self.cfgdir)
         S.add_test_include(self.cfgdir, "\n[sa_filament_sim]\n")
@@ -318,6 +369,134 @@ def sc_pickup_wipe(m):
     return checks
 
 
+def status(m):
+    st = m.query({"toolchanger": ["status", "tool_number"],
+                  "gcode_move": ["gcode_position"],
+                  "extruder1": ["target"], "extruder3": ["target"],
+                  "print_stats": ["state"]})
+    return {"tool": st.get("toolchanger", {}).get("tool_number"),
+            "tc": st.get("toolchanger", {}).get("status"),
+            "z": round(st.get("gcode_move", {}).get("gcode_position", [0, 0, 0])[2], 3),
+            "t1_target": st.get("extruder1", {}).get("target"),
+            "t3_target": st.get("extruder3", {}).get("target"),
+            "print": st.get("print_stats", {}).get("state")}
+
+
+def sc_pause_load(m):
+    """Last night's fix (85abd99): loads during a paused print.
+
+    A print pauses in T1's section at 220C. SA_LOAD on T1 (its own path,
+    loaded: heat, purge, clean), then SA_LOAD on T3 (another path), then a
+    refused command, then RESUME. The print must stay on T1 at 220 through
+    both loads, Z must not climb with each operation, and after RESUME every
+    extrusion must land at its layer height -- T1's offset intact."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    layers = []
+    lines = ["G90", "M83", "M104 T0 S220", "M104 T1 S220", "T0", "M109 S220"]
+    for i in range(3):
+        layers.append(round(0.3 * (i + 1), 3))
+    lines += square_layers(150, 150, 30, 0.3, 3, layer_h=0.3)
+    lines += ["T1", "M109 S220"]
+    lines += square_layers(150, 150, 30, 1.2, 1, layer_h=0.3)
+    lines += ["SIM_MARK TEXT=pause", "PAUSE"]
+    lines += square_layers(150, 150, 30, 1.5, 2, layer_h=0.3)
+    lines += ["T0"]
+    lines += square_layers(150, 150, 30, 2.1, 1, layer_h=0.3)
+    lines += ["M104 T0 S0", "M104 T1 S0"]
+    layers = [round(0.3 * (i + 1), 3) for i in range(7)]
+    write_gcode("sim_pause.gcode", lines)
+    m.g("SIM_TRACE ON=1")
+    m.g("SDCARD_PRINT_FILE FILENAME=sim_pause.gcode", 60)
+    st = m.wait_print(("paused", "complete", "error"), 300)
+    s0 = status(m)
+    checks.append(chk("print pauses on T1 at 220",
+                      st == "paused" and s0["tool"] == 1 and s0["t1_target"] == 220,
+                      "state %s %s" % (st, s0)))
+    if st != "paused":
+        return checks
+    m.g("SA_LOAD TOOL=1", 600)
+    s1 = status(m)
+    checks.append(chk("load on T1 keeps T1 mounted at 220",
+                      s1["tool"] == 1 and s1["t1_target"] == 220, str(s1)))
+    m.g("SA_LOAD TOOL=3", 600)
+    s2 = status(m)
+    checks.append(chk("load on T3 remounts T1 at 220",
+                      s2["tool"] == 1 and s2["t1_target"] == 220, str(s2)))
+    checks.append(chk("no Z creep between operations",
+                      abs(s2["z"] - s1["z"]) < 0.01,
+                      "Z after first load %s, after second %s" % (s1["z"], s2["z"])))
+    m.g("G1 X9999", 30, expect="refuse")
+    m.g("RESUME", 120)
+    end = m.wait_print(("complete", "error", "cancelled"), 300)
+    checks.append(chk("print completes after RESUME", end == "complete",
+                      "print_stats %s" % end))
+    tr = m.trace()
+    after = False
+    first_tool = None
+    for r in tr:
+        if r.get("kind") == "event" and r.get("name") == "RESUME":
+            after = True
+        elif after and r.get("kind") == "move" and r["e"] > 0:
+            first_tool = r["tool"]
+            break
+    checks.append(chk("print resumes on the tool it paused on (T1)",
+                      first_tool == 1, "first extrusion after RESUME by T%s"
+                      % first_tool))
+    wrong = sorted(set(m_["zp"] for m_ in tr if m_.get("kind") == "move"
+                       and m_["e"] > 0 and m_.get("print") == "printing"
+                       and all(abs(m_["zp"] - z) > 0.01 for z in layers)))
+    checks.append(chk("every extrusion at its layer height (offsets intact)",
+                      not wrong, "off-layer heights %s" % wrong[:8]))
+    hits = collisions(tr)
+    checks.append(chk("no travel through printed material", not hits,
+                      "%d: %s" % (len(hits), hits[:5])))
+    return checks
+
+
+def sc_clean_nozzle(m):
+    """The autoloader's post-load wipe reaches the brush (fix 2026-12-03).
+
+    SA_LOAD on a loaded path, idle: heat, purge, then SA_CLEAN_NOZZLE. Before
+    the fix the wipe ran at load_park_z (50mm) and never touched the brush.
+    It must now wipe at the bristle height, with crash detection off there,
+    and climb back to the park height before it leaves the brush."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    m.g("SIM_TRACE ON=1")
+    m.g("SA_LOAD TOOL=2", 600)
+    tr = m.trace()
+    visits = [v for v in brush_visits(tr) if v["tool"] == 2]
+    checks.append(chk("the wipe reaches the bristles (z 10)",
+                      bool(visits) and abs(visits[0]["zmin"] - 10.) < 0.15,
+                      "T2 brush visits %s" % visits))
+    taps = [e for e in tr if e.get("kind") == "event"
+            and e.get("name") == "tap_pressed" and e.get("crash_active")]
+    checks.append(chk("crash detection off in the bristles", not taps,
+                      "%d presses with crash detection on" % len(taps)))
+    # every move that leaves the brush box must start at the park height
+    low_exit = []
+    inside = False
+    for r in tr:
+        if r.get("kind") != "move":
+            continue
+        x0, x1, y0, y1 = 36, 74, 344, 356
+        was = x0 <= r["x0"] <= x1 and y0 <= r["y0"] <= y1
+        now = x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1
+        if was and not now and r["z0p"] < 49.9:
+            low_exit.append((r["x0"], r["y0"], r["z0p"]))
+    checks.append(chk("leaves the brush only at the park height",
+                      not low_exit, "low exits %s" % low_exit[:5]))
+    st = m.query({"gcode_move": ["gcode_position"]})
+    z = st.get("gcode_move", {}).get("gcode_position", [0, 0, 0])[2]
+    checks.append(chk("ends at load_park_z", abs(z - 50.) < 0.01, "Z %.3f" % z))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -347,20 +526,32 @@ WIPE_CLIMB = "      G0 Z{clear_z} F{fast}\n"
 WIPE_STOP = "      STOP_TOOL_PROBE_CRASH_DETECTION\n      G0 Z{brush_z}"
 
 SCENARIOS = {
-    "pickup_wipe": (sc_pickup_wipe, [("candidate", None)]),
+    # (variant, ref, expect): expect "pass", or "bug" for a tree from before
+    # a fix -- that run passes when it reproduces the fault.
+    "pause_load": (sc_pause_load, [("candidate", None, "pass"),
+                                   ("baseline", "85abd99^", "bug")]),
+    "clean_nozzle": (sc_clean_nozzle, [("candidate", None, "pass"),
+                                       ("baseline", "origin/printer-dev", "bug")]),
+    "clean_nozzle_neg_no_climb": (negative(
+        sc_clean_nozzle, "leaves the brush only at the park height",
+        mutate_cfg("autoloader/macros.cfg",
+                   "      G0 Z{z_in} F1500  ; back to the arrival height before "
+                   "leaving the brush\n", "")),
+        [("candidate", None, "pass")]),
+    "pickup_wipe": (sc_pickup_wipe, [("candidate", None, "pass")]),
     "pickup_wipe_neg_no_climb": (negative(
         sc_pickup_wipe, "no travel through printed material",
         mutate_cfg("Toolchanger/toolchanger.cfg", WIPE_CLIMB, "")),
-        [("candidate", None)]),
+        [("candidate", None, "pass")]),
     "pickup_wipe_neg_crash_on": (negative(
         sc_pickup_wipe, "crash detection off in the bristles",
         mutate_cfg("Toolchanger/toolchanger.cfg", WIPE_STOP,
                    "      G0 Z{brush_z}")),
-        [("candidate", None)]),
+        [("candidate", None, "pass")]),
 }
 
 
-def run_scenario(name, variant, ref):
+def run_scenario(name, variant, ref, expect="pass"):
     fn = SCENARIOS[name][0]
     tree = tree_for(variant, ref or "origin/printer-dev")
     tag = "%s__%s" % (name, variant if variant == "candidate" else tree)
@@ -369,7 +560,7 @@ def run_scenario(name, variant, ref):
     os.makedirs(outdir, exist_ok=True)   # a bind-mounted dir can refuse rmtree
     print("\n--- sim %s" % tag, flush=True)
     res = {"scenario": name, "variant": variant, "tree": tree,
-           "doc": (fn.__doc__ or "").strip()}
+           "expect": expect, "doc": (fn.__doc__ or "").strip()}
     m = None
     try:
         m = Machine(tag, tree, getattr(fn, "mutation", None))
@@ -397,8 +588,15 @@ def run_scenario(name, variant, ref):
             len(res["log_problems"]), res["log_problems"][0][:200]), flush=True)
     with open(os.path.join(outdir, "result.json"), "w") as f:
         json.dump(res, f, indent=2)
-    ok = (not res.get("runner_error") and not res["log_problems"]
-          and all(c["outcome"] == "PASS" for c in res.get("checks", [])))
+    clean = not res.get("runner_error") and not res["log_problems"]
+    all_pass = all(c["outcome"] == "PASS" for c in res.get("checks", []))
+    ok = clean and (all_pass if expect == "pass" else not all_pass)
+    res["ok"] = ok
+    print("    => %s (%s)" % ("OK" if ok else "NOT OK",
+          "all checks pass" if expect == "pass" else
+          "the tree from before the fix reproduces the fault"), flush=True)
+    with open(os.path.join(outdir, "result.json"), "w") as f:
+        json.dump(res, f, indent=2)
     return ok, res
 
 
@@ -412,12 +610,14 @@ def summary():
         r = json.load(open(p))
         cs = r.get("checks", [])
         npass = sum(c["outcome"] == "PASS" for c in cs)
-        rows.append("| %s | %s | %d/%d | %s |" % (
-            r["scenario"], r["tree"], npass, len(cs),
+        rows.append("| %s | %s | %s | %s | %d/%d | %s |" % (
+            r["scenario"], r["tree"], r.get("expect", "pass"),
+            "OK" if r.get("ok") else "NOT OK", npass, len(cs),
             "; ".join(c["check"] for c in cs if c["outcome"] != "PASS")
             or ("runner error" if r.get("runner_error") else "")))
     with open(os.path.join(base, "summary.md"), "w") as f:
-        f.write("| scenario | tree | checks | failing |\n|---|---|---|---|\n")
+        f.write("| scenario | tree | expect | result | checks pass | failing |\n"
+                "|---|---|---|---|---|---|\n")
         f.write("\n".join(rows) + "\n")
 
 
@@ -426,8 +626,8 @@ def main(names):
     for name, (fn, variants) in SCENARIOS.items():
         if names and name not in names:
             continue
-        for variant, ref in variants:
-            ok, _r = run_scenario(name, variant, ref)
+        for variant, ref, expect in variants:
+            ok, _r = run_scenario(name, variant, ref, expect)
             rc |= 0 if ok else 1
     summary()
     return rc
