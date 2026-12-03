@@ -174,6 +174,7 @@ class Machine:
                            "error": msg if status == "error" else None,
                            "seconds": round(time.time() - t0, 2),
                            "says": says, "output": self.api.output[-15:],
+                           "output_all": list(self.api.output),
                            "log_problems": probs})
         return status, said
 
@@ -697,6 +698,84 @@ def sc_flow_runout(m):
     return checks
 
 
+def _retry_setup(m, limit):
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks, None
+    checks.append(chk("home", True, home(m)))
+    m.g("SIM_FILAMENT TOOL=4 STATE=parked FLOW_LIMIT=%.1f" % limit)
+    m.g("SA_SET_STATE TOOL=4 STATE=partial")
+    _st, said = m.g("SA_LOAD TOOL=4", 1800)
+    return checks, said
+
+
+def sc_load_retry(m):
+    """A load that fails at the nozzle recovers and retries slower.
+
+    Path 4's nozzle passes 6 mm3/s; the fill asks the hotend's 10. Try 1
+    must fail at the fill check, unload to the gate, and try 2 at 50% (5
+    mm3/s) must load -- and say it only went in slowed down."""
+    checks, said = _retry_setup(m, 6.0)
+    if said is None:
+        return checks
+    al = m.query({"autoloader": ["path_states"]}).get("autoloader", {})
+    checks.append(chk("try 1 fails at the nozzle and recovers",
+                      "recovering: unloading path 4" in said,
+                      [l for l in said.splitlines() if "Fill" in l or "recover" in l][:3]))
+    checks.append(chk("loads on try 2 at 50%",
+                      "loaded on try 2, at 50% speed" in said,
+                      [l for l in said.splitlines() if "try" in l][:3]))
+    checks.append(chk("path 4 ends loaded",
+                      (al.get("path_states") or [None] * 5)[4] == "loaded",
+                      "path_states %s" % al.get("path_states")))
+    return checks
+
+
+def sc_load_retry_gives_up(m):
+    """Three failures stop the load, heater off, and the console says why.
+    Path 4's nozzle passes 1.5 mm3/s: 10, 5 and 2.5 all exceed it (2.5 at
+    25%% would still read 60%%, under the fill check)."""
+    checks, said = _retry_setup(m, 1.5)
+    if said is None:
+        return checks
+    hs = heater_state(m, ["extruder4"])
+    al = m.query({"autoloader": ["path_states"]}).get("autoloader", {})
+    checks.append(chk("stops after three tries and says so",
+                      "failed to load 3 times" in said,
+                      [l for l in said.splitlines() if "ERROR" in l][:2]))
+    checks.append(chk("heater off", hs["extruder4"][0] == 0, "heaters %s" % hs))
+    checks.append(chk("path 4 not claimed loaded",
+                      (al.get("path_states") or [None] * 5)[4] != "loaded",
+                      "path_states %s" % al.get("path_states")))
+    return checks
+
+
+def sc_park_refuses_past_sensor(m):
+    """SA_PARK with the tip already past the extruder sensor must refuse
+    (TODO 'Recovery from a stopped load, unload or park', not yet seen)."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    st = m.query({"autoloader": ["bowden_lengths"]}).get("autoloader", {})
+    bow = (st.get("bowden_lengths") or [1400] * 5)[4]
+    m.g("SIM_FILAMENT TOOL=4 STATE=parked TIP=%.1f" % (bow + 5.0))
+    m.g("SA_SET_STATE TOOL=4 STATE=unknown")
+    m.g("SIM_TRACE ON=1")
+    status_, said = m.g("SA_PARK TOOL=4", 300, expect="any")
+    tr = m.trace()
+    drive_moves = sum(1 for r in tr if r.get("kind") == "move")
+    sim = m.query({"sa_filament_sim": ["paths"]}).get("sa_filament_sim", {})
+    tip = ((sim.get("paths") or [{}] * 5)[4] or {}).get("tip")
+    checks.append(chk("refuses", status_ == "error" or "refus" in said.lower()
+                      or "will not" in said.lower() or "not parking" in said.lower(),
+                      (said.strip().splitlines() or [""])[-1][:200]))
+    checks.append(chk("the filament did not move",
+                      tip is not None and abs(tip - (bow + 5.0)) < 0.5,
+                      "tip %s (was %.1f)" % (tip, bow + 5.0)))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -738,6 +817,10 @@ SCENARIOS = {
                    "      G0 Z{z_in} F1500  ; back to the arrival height before "
                    "leaving the brush\n", "")),
         [("candidate", None, "pass")]),
+    "load_retry": (sc_load_retry, [("candidate", None, "pass")]),
+    "load_retry_gives_up": (sc_load_retry_gives_up, [("candidate", None, "pass")]),
+    "park_refuses_past_sensor": (sc_park_refuses_past_sensor,
+                                 [("candidate", None, "pass")]),
     "flow_healthy": (sc_flow_healthy, [("candidate", None, "pass")]),
     "flow_slip": (sc_flow_slip, [("candidate", None, "pass"),
                                  ("baseline", "origin/printer-dev", "bug")]),

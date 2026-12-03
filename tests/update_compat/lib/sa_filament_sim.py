@@ -54,13 +54,14 @@ INF = float('inf')
 
 class Strand:
     __slots__ = ('tip', 'tail', 'grip', 'jam', 'enc_acc', 'enc_state',
-                 'pulses')
+                 'pulses', 'flow_limit')
 
     def __init__(self):
         self.tip = None        # None = no filament in the path at all
         self.tail = -INF
         self.grip = 1.0
         self.jam = None
+        self.flow_limit = 0.   # mm3/s the nozzle passes; 0 = no limit
         self.enc_acc = 0.
         self.enc_state = 0
         self.pulses = 0
@@ -283,6 +284,14 @@ class FilamentSim:
         return [p for p, n in enumerate(self.owner._extruder_names)
                 if n == ename]
 
+    @staticmethod
+    def _e_rate(old, new, speed):
+        """Filament speed (mm/s) of a move: E over the move's duration."""
+        de = abs(new[3] - old[3])
+        xyz = math.sqrt(sum((new[i] - old[i]) ** 2 for i in range(3)))
+        t = (xyz if xyz > 1e-9 else de) / max(speed, 1e-9)
+        return de / t if t > 0 else 0.
+
     def _on_toolhead_move(self, old, new, speed):
         de = new[3] - old[3]
         tool = self.mounted()
@@ -302,6 +311,13 @@ class FilamentSim:
                     continue          # sync push: the drive sets the motion
                 if de > 0:
                     d = de * s.grip   # slip shows up under load
+                    # Past what the nozzle can melt, the gears slip: the
+                    # strand moves at the limit, not at the command. T5,
+                    # 2026-12-03: 0.94 / 0.88 / 0.24 at 4.8 / 9.6 / 14.4.
+                    if s.flow_limit > 0.:
+                        flow = self._e_rate(old, new, speed) * 2.405
+                        if flow > s.flow_limit:
+                            d *= s.flow_limit / flow
                 else:
                     # pulling back, the gears let go once the tip is past them
                     d = max(de, (g['nip'] - 0.5) - s.tip)
@@ -478,7 +494,7 @@ class FilamentSim:
 
     def cmd_FILAMENT(self, gcmd):
         """SIM_FILAMENT TOOL=n [STATE=loaded|parked|gate|empty]
-        [REMAINING=mm] [GRIP=x] [JAM_AT=mm|none] [TIP=mm]"""
+        [REMAINING=mm] [GRIP=x] [FLOW_LIMIT=mm3/s] [JAM_AT=mm|none] [TIP=mm]"""
         p = gcmd.get_int('TOOL')
         s = self.paths[p]
         g = self.geom(p)
@@ -498,6 +514,7 @@ class FilamentSim:
         if rem is not None and s.tip is not None:
             s.tail = g['entry'] - rem
         s.grip = gcmd.get_float('GRIP', s.grip)
+        s.flow_limit = gcmd.get_float('FLOW_LIMIT', s.flow_limit)
         jam = gcmd.get('JAM_AT', None)
         if jam is not None:
             s.jam = None if jam.lower() == 'none' else float(jam)
