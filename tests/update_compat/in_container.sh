@@ -141,6 +141,8 @@ stage_klipper()   { need_trees; python3 "$HERE/lib/scenarios.py" klipper "$@"; }
 stage_moonraker() { need_trees; python3 "$HERE/lib/scenarios.py" moonraker "$@"; }
 stage_ks()        { need_trees; python3 "$HERE/lib/scenarios.py" ks "$@"; }
 stage_scripts()   { need_trees; python3 "$HERE/lib/scenarios.py" scripts; }
+# Behaviour scenarios on the software the Voron runs now (lib/sim.py).
+stage_sim()       { need_trees; python3 "$HERE/lib/sim.py" "$@"; }
 
 export -f worktree venv_for build_dict die log
 export HERE CACHE SRC WT DICTS VENVS WORK RESULTS JOBS
@@ -154,8 +156,8 @@ for s in "${stages[@]}"; do
         all) stage_setup && stage_dicts && { stage_klipper; r1=$?; stage_moonraker; r2=$?;
              stage_ks; r3=$?; stage_scripts; r4=$?; rc=$((r1|r2|r3|r4)); } ;;
         setup|dicts|scripts) "stage_$s" || rc=1 ;;
-        klipper|moonraker|ks) "stage_$s" || rc=1 ;;
-        klipper:*|moonraker:*|ks:*) "stage_${s%%:*}" "${s#*:}" || rc=1 ;;
+        klipper|moonraker|ks|sim) "stage_$s" || rc=1 ;;
+        klipper:*|moonraker:*|ks:*|sim:*) "stage_${s%%:*}" "${s#*:}" || rc=1 ;;
         *) die "unknown stage $s" ;;
     esac
 done
