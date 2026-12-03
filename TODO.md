@@ -365,6 +365,21 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* that file, started with PLA on T0, stops before heating
       and says ASA was asked for and PLA is loaded.
 
+      **BUILT 2026-12-03 (bdcee1a, branch `emulator`), proven in the
+      emulator, not on the machine.**
+      - Design, as decided overnight (change it if it's wrong):
+        - It wraps `SDCARD_PRINT_FILE`, so every start is checked before a
+          line runs and nothing heats. No PRINT_START edit.
+        - It reads only the first 512KB and last 256KB.
+        - It compares by family: PLA = PLA+ = PLA Matte; ASA != ABS.
+        - `material_check: stop|warn|off`, default stop, and
+          `SA_SKIP_MATERIAL_CHECK` lets the next print through once.
+      - Emulator `material_check`, 8/8:
+        - the ASA file on PLA is refused with "T0: the print asks for ASA and
+          PLA is loaded", nothing heating;
+        - printer-dev printed it at 260C.
+      - *Done when* is unchanged: the real 3dbenchy_ASA file, on the
+        machine.
 - [ ] **Re-measure all six toolheads on one method.** Step 12 works and the
       code now uses its per-path figures, so the stale 50.0 defaults no longer
       decide anything. But the six stored sets were taken three different ways:
