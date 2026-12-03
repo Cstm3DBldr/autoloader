@@ -2815,6 +2815,66 @@ class SASequences:
                 return 'jam', fed, seen
         return 'budget', fed, seen
 
+    # Bound on a tail purge beyond the Bowden length: the tube plus the
+    # toolhead, with room to spare, never an open-ended feed.
+    PURGE_TAIL_MARGIN = 150.0
+
+    def purge_tail(self, gcmd, path):
+        """SA_PURGE_TAIL: push what is left of a run-out roll out through the
+        nozzle until the extruder sensor clears.
+
+        docs/RUNOUT_MIDPRINT.md's "purge until the EXTRUDER SENSOR CLEARS --
+        tail pinned". Built 2026-12-03 after the emulator showed what happens
+        without it: once a roll's tail is past the drive gear the old
+        filament can only leave through the nozzle, and a load over it took
+        the "already loaded" branch, purged the OLD piece -- which the
+        encoder, upstream of it, cannot see -- called that 0%, failed, and
+        left the heater off so RESUME refused. Stopping as the sensor clears
+        leaves the tail in the gears, at a measured point; the next load then
+        reads entry + toolhead without the extruder sensor and force-clears
+        the column with the new roll (Branch D), which the emulator proves.
+
+        Operator-started, never automatic: the same rule as docs/RECOVERY.md.
+        The extruder sensor, not the encoder, is the referee here -- the
+        filament being moved is downstream of the encoder.
+        """
+        owner = self.owner
+        if not owner._extruder_sensor_names[path]:
+            raise gcmd.error("SA: Path %d has no extruder sensor, so a tail "
+                             "purge cannot know when to stop." % path)
+        if not owner._extruder_sensor_active(path):
+            gcmd.respond_info(
+                "SA: Path %d's extruder sensor is already clear -- no tail "
+                "to purge. Load the new roll." % path)
+            return
+        is_printing = self._is_printing()
+        self._park(gcmd, is_printing)
+        self._switch_tool(gcmd, path)
+        self._heat_for_load(gcmd, path)
+        self._move_to_purge_position(gcmd, is_printing)
+        limit = float(owner._bowden_lengths[path]) + self.PURGE_TAIL_MARGIN
+        f = max(1, int(self._extrude_speed_mmm()))
+        step = 10.0
+        pushed = 0.0
+        gcmd.respond_info(
+            "SA: Purging path %d's old filament until the extruder sensor "
+            "clears -- up to %.0fmm, %.1fmm/s." % (path, limit, f / 60.))
+        owner.gcode.run_script_from_command("M83")
+        while owner._extruder_sensor_active(path):
+            if pushed >= limit:
+                raise gcmd.error(
+                    "SA: The extruder sensor still reads filament after "
+                    "%.0fmm of purge. Something is held there -- look at "
+                    "the toolhead before going on." % pushed)
+            self._extrude_mm(step, f)
+            owner.gcode.run_script_from_command("M400")
+            pushed += step
+        owner.path_states[path] = owner.STATE_UNKNOWN
+        gcmd.respond_info(
+            "SA: Path %d's tail is at the gears, %.0fmm purged. Put the new "
+            "roll in and run SA_LOAD TOOL=%d: it pushes the rest out with the "
+            "new filament." % (path, pushed, path))
+
     def recover(self, gcmd, path):
         """Push a remnant out of the head using the filament behind it.
 

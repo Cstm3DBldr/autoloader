@@ -939,6 +939,59 @@ def sc_high_speed(m):
     return checks
 
 
+def sc_runout_reload(m):
+    """The whole run-out recovery, as the pause message tells it.
+
+    The flow watch pauses for T1's run-out roll. Without SA_PURGE_TAIL a
+    load over the old filament fails (2026-12-03: it purged the old piece,
+    which the encoder cannot see, called it 0%, and left the heater off).
+    With it: purge until the extruder sensor clears, new roll in, SA_LOAD
+    force-clears the rest with the new filament, RESUME, and the print
+    finishes on T1 with the NEW filament feeding."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    st, said, al = flow_print(m, ["SIM_FILAMENT TOOL=1 REMAINING=40"],
+                              "sim_runout_reload.gcode")
+    checks.append(chk("pauses, pointing at SA_PURGE_TAIL", st == "paused" and
+                      "SA_PURGE_TAIL TOOL=1" in said,
+                      [l for l in said.splitlines() if "PAUSED" in l][:1]))
+    if st != "paused":
+        return checks
+    _s, said = m.g("SA_PURGE_TAIL TOOL=1", 1800)
+    ext = m.query({"autoloader": ["extruder_filament"]}).get("autoloader", {})
+    checks.append(chk("purge stops with the extruder sensor clear",
+                      _s == "ok" and not (ext.get("extruder_filament") or [0, 1])[1],
+                      [l for l in said.splitlines() if "SA:" in l][-1:]))
+    m.g("SIM_FILAMENT TOOL=1 OLD_TO_REMNANT=1 STATE=gate")
+    m.api.drain(3.0)
+    _s, said = m.g("SA_LOAD TOOL=1", 1800, expect="any")
+    sim = m.query({"sa_filament_sim": ["paths"]}).get("sa_filament_sim", {})
+    p1 = (sim.get("paths") or [{}] * 2)[1] or {}
+    checks.append(chk("the load force-clears the old column with the new roll",
+                      "Force clearing" in said and p1.get("remnant") is None
+                      and p1.get("tip") is not None and p1.get("tip") > 1000,
+                      "%s; path %s" % ([l for l in said.splitlines()
+                                        if "ERROR" in l][:1], p1)))
+    m.g("SA_RESPOND VALUE=park", 600, expect="any")
+    pulses0 = p1.get("pulses") or 0
+    m.api.output = []
+    m.g("RESUME", 120, expect="any")
+    end = m.wait_print(("complete", "error", "cancelled", "paused"), 600)
+    m.api.drain(1.0)
+    said = "\n".join(m.api.output)
+    sim = m.query({"sa_filament_sim": ["paths"]}).get("sa_filament_sim", {})
+    p1 = (sim.get("paths") or [{}] * 2)[1] or {}
+    checks.append(chk("the print finishes", end == "complete",
+                      "print_stats %s; %s" % (end, [l for l in said.splitlines()
+                                                   if "FLOW" in l or "PAUSED" in l][:2])))
+    checks.append(chk("the new filament feeds T1 (its encoder counts again)",
+                      (p1.get("pulses") or 0) > pulses0,
+                      "encoder pulses %s -> %s" % (pulses0, p1.get("pulses"))))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -988,6 +1041,7 @@ SCENARIOS = {
     "load_retry_gives_up": (sc_load_retry_gives_up, [("candidate", None, "pass")]),
     "park_refuses_past_sensor": (sc_park_refuses_past_sensor,
                                  [("candidate", None, "pass")]),
+    "runout_reload": (sc_runout_reload, [("candidate", None, "pass")]),
     "flow_healthy": (sc_flow_healthy, [("candidate", None, "pass")]),
     "flow_slip": (sc_flow_slip, [("candidate", None, "pass"),
                                  ("baseline", "origin/printer-dev", "bug")]),

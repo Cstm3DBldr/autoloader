@@ -213,6 +213,32 @@ Full automated unload sequence for path N:
 SA_UNLOAD TOOL=3
 ```
 
+#### During a print: the flow watch, and a roll that runs out
+
+While a print runs, each mounted tool's encoder is compared with how far its
+extruder was told to feed (`flow_watch_*` settings). A healthy tool sees
+94-101% of it. Below 80% you get a warning; below 50% twice running the
+print pauses and says which it is:
+
+- **not feeding**: filament is still at the entry. Check the extruder
+  tension, a partial clog, and drag on the spool, then `RESUME`.
+- **the roll has run out**: the entry sensor is clear. What is left of the
+  old filament is past the drive gear and can only leave through the
+  nozzle. So, in order:
+
+```
+SA_PURGE_TAIL TOOL=1
+```
+
+  pushes it out until the extruder sensor clears. Put the new roll in, then
+
+```
+SA_LOAD TOOL=1
+```
+
+  pushes the rest out with the new filament. Then `RESUME`. Loading straight
+  over the old filament does not work.
+
 ### Status and diagnostics
 
 #### `SA_STATUS`

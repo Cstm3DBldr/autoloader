@@ -163,9 +163,13 @@ class FlowWatch:
                 and self._low_runs >= 2 and self._paused_for is None):
             self._paused_for = path
             if runout:
-                msg = ("T%d's roll has run out: its encoder stopped seeing "
-                       "filament while the extruder kept feeding. Load a new "
-                       "roll on path %d, then RESUME." % (path, path))
+                # Not "load a new roll": past the drive gear the old
+                # filament can only leave through the nozzle, and a load over
+                # it fails (emulator, 2026-12-03). SA_PURGE_TAIL first.
+                msg = ("T%d's roll has run out. What is left of it is past "
+                       "the drive gear and can only leave through the nozzle: "
+                       "run SA_PURGE_TAIL TOOL=%d, then put the new roll in, "
+                       "SA_LOAD TOOL=%d, and RESUME." % (path, path, path))
             else:
                 msg = ("T%d is not feeding: its encoder saw %.0f%% of what "
                        "the extruder pushed, twice running. Check the "
@@ -2171,6 +2175,10 @@ class Autoloader:
             ('SA_CALIBRATE_TOOLHEAD',
              self._cmd_calibrate_toolhead,
              "Measure toolhead geometry with the encoder. TOOL=N"),
+            ('SA_PURGE_TAIL',
+             self._cmd_purge_tail,
+             "Push a run-out roll's tail out through the nozzle until the "
+             "extruder sensor clears. TOOL=N"),
             ('SA_RECOVER',
              self._cmd_recover,
              "Force-feed a remnant out of the head with the roll behind it. "
@@ -2651,6 +2659,11 @@ class Autoloader:
 
     def _cmd_calibrate_toolhead(self, gcmd):
         self.calibration.calibrate_toolhead(gcmd)
+
+    def _cmd_purge_tail(self, gcmd):
+        path = gcmd.get_int('TOOL', minval=0, maxval=self.num_paths - 1)
+        self.sequences._run_op(gcmd, path,
+                               lambda g, p: self.sequences.purge_tail(g, p))
 
     def _cmd_recover(self, gcmd):
         path = gcmd.get_int('TOOL', minval=0, maxval=self.num_paths - 1)

@@ -1,8 +1,32 @@
 # Mid-print runout — spend the tail, pause on a budget, swap on a datum
 
-**Status: design note. Nothing is built.** Written 2026-09-10, revised
-2026-09-11 to Mike's sequence, which is safer than the first draft and drops
-the infill targeting entirely.
+**Status, 2026-12-03 -- partly built, proven in the emulator (branch
+`emulator`), not yet on the machine:**
+- LOW, keeping the profile: built earlier. Its creating branch first ran in
+  the emulator (`flow_runout`).
+- "Encoder goes quiet while the extruder is still pulling": the flow watch
+  (`FlowWatch`, autoloader.py). It pauses two 50mm windows after the tail
+  passes the encoder.
+- "Purge until the extruder sensor clears": `SA_PURGE_TAIL TOOL=N`,
+  operator-started.
+- The reload behind it is the existing force-clear (Branch D), with no new
+  code.
+- The emulator ran the whole chain (`runout_reload`): pause, purge, new roll,
+  SA_LOAD, RESUME, and the print finished on T1 with the new filament
+  feeding.
+- **Not built: the budget.** Pausing as soon as the tail passes the encoder
+  wastes the tube: 1390mm purged in that run. Spending
+  `bowden_length - (50 + sensor_to_gear)` of print first is the next step,
+  and `sensor_to_gear` is now measured per path (guide step 12).
+- Still open below: purge extra, hotend while holding, purge position.
+- Without the purge, a load straight over the old filament FAILS. It took
+  the all-sensors branch, purged the old piece (which the encoder, upstream
+  of it, cannot see), called that 0% and failed. The unload could not pull
+  the piece back past the gears, and the heater was left off, so RESUME
+  refused.
+
+Written 2026-09-10, revised 2026-09-11 to Mike's sequence, which is safer
+than the first draft and drops the infill targeting entirely.
 
 It changes what `docs/RECOVERY.md` is for. Recovery is what you do *after* the
 tail is somewhere nothing can drive it. This is how the machine never gets

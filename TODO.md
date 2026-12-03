@@ -1081,6 +1081,15 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* a real mid-print runout warns, pauses with the tail still
       short of the gears, swaps and resumes with no colour carry-over.
 
+      **Partly built 2026-12-03 (branch `emulator`); see the status at
+      the top of the doc.** The flow watch pauses when the tail passes the
+      encoder. `SA_PURGE_TAIL` pushes the old filament out until the
+      extruder sensor clears, and the existing force-clear load does the
+      rest. The emulator ran the whole chain to a finished print. What is
+      left:
+      - the budget: spend the tube before pausing. It purged 1390mm in the
+        emulator.
+      - the doc's three open questions, which are Mike's.
 - [ ] **Tip-forming calibration is designed but not built** —
       `docs/TIPFORM_CAL.md`. The last autoloader calibration still done by
       hand-editing a config. Form a tip, let the operator score it, save it

@@ -311,8 +311,18 @@ class FilamentSim:
                 g = self.geom(p)
                 if not s.spans(g['nip']):
                     r = s.remnant
-                    if r is not None and r[0] < g['nip'] <= r[1] and de > 0:
-                        self._push_remnant(p, de)   # it grips the piece
+                    if r is not None and r[0] < g['nip'] <= r[1]:
+                        if de > 0:
+                            self._push_remnant(p, de)   # it grips the piece
+                        else:
+                            # pulls the piece back up the tube, until it lets
+                            # go of it or the piece meets the strand behind
+                            d = max(de, (g['nip'] - 0.5) - r[1])
+                            if s.tip is not None:
+                                d = max(d, s.tip - r[0])
+                            r[0] += d
+                            r[1] += d
+                            self._update_sensors(p)
                     continue          # the extruder's gears hold no strand
                 if self._drive_engaged and self._carriage_path() == p:
                     continue          # sync push: the drive sets the motion
@@ -517,6 +527,12 @@ class FilamentSim:
         p = gcmd.get_int('TOOL')
         s = self.paths[p]
         g = self.geom(p)
+        if gcmd.get_int('OLD_TO_REMNANT', 0) and s.tip is not None:
+            # A run-out roll: what is left of the old strand becomes a loose
+            # piece in the path (nothing behind it), and the path is free for
+            # a new roll -- STATE= below puts one in.
+            s.remnant = [max(s.tail, g['entry']), s.tip]
+            s.tip, s.tail = None, -INF
         state = gcmd.get('STATE', None)
         if state:
             # gate: inserted past the entry sensor and into the drive gear,
