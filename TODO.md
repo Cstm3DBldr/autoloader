@@ -191,8 +191,44 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         morning's report). The update did not change the offsets, and the
         old and new toolchangers compute the same Z.
 
+      **Flow test, 2026-12-03 (`scratchpad flow_test.py`):** heat to 220
+      at X175 Y10 Z50, extrude 50mm at 2mm/s, 50 at 4, 40 at 6, and read
+      the path's encoder. Fraction of the commanded length the encoder saw:
+
+      | tool | 4.8 mm3/s | 9.6 | 14.4 |
+      |---|---|---|---|
+      | T0 | 0.946 | 0.985 | 0.990 |
+      | T1 | 0.977 | 0.958 | 0.982 |
+      | T2 | 0.942 | 0.981 | 0.938 |
+      | T3 | 0.967 | 0.986 | 0.991 |
+      | T4 | 0.969 | 1.008 | 0.969 |
+      | **T5** | 0.940 | **0.882** | **0.240** |
+
+      - T5 alone loses grip as flow rises. At 14.4mm3/s it moved under a
+        quarter of what it was told. That is the wispy section.
+      - T1 and T3 extrude normally, so their boundaries are not a flow
+        problem. Offset, or the start-of-use state of the nozzle.
+      - The first pass reads ~0.95 on every tool: slack in the Bowden taken up.
+      - Next: Mike checks T5's Galileo tension screw against T0 and the
+        filament's bite marks. Then rerun T5 at 240C. A restriction improves
+        with heat; a grip problem does not.
+
+      **Pickup wipe installed 2026-12-03, not yet loaded or seen.**
+      `Toolchanger/toolchanger.cfg` pickup_gcode wipes at the brush when the
+      picked-up nozzle is at or above min_extrude_temp. The brush location
+      moved into `_WIPE_NOZZLE`'s variables (x 80, y 350, z 10), and
+      `_CLEAN_NOZZLE` now reads them too. Backups `*.2026-12-03-010356.bkp`.
+
+      **Why the docked nozzles ooze:** the slicer profile is set up as ONE
+      nozzle fed six filaments (`single_extruder_multi_material = 1`,
+      `ooze_prevention = 0`). So the gcode never turns a used tool down.
+      Every tool used stays at 220 in its dock until the print ends, and
+      the `M104 T0 S220 N0 W` "wipe tower reheat" after every change keeps
+      T0 hot too.
+
       *Done when:*
-      - an encoder flow test on T5 against commanded settles slip or clog;
+      - ~~an encoder flow test on T5 against commanded settles slip or clog;~~
+        slip is settled (above); grip vs restriction is not yet;
       - a tools_calibrate run confirms or replaces T1 and T3's offsets;
       - a pickup clean exists, if Mike wants one.
 
