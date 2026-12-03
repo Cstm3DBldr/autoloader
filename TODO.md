@@ -182,10 +182,10 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - It primes ~1mm plus ~24mm on the tower after pickup.
 
       Two more things:
-      - **`SA_CLEAN_NOZZLE` wipes at the current Z.** The autoloader keeps
-        that at load_park_z (50), whereas Mike's `_CLEAN_NOZZLE` drops to
-        Z10 first. If the brush is near Z10, every autoloader clean wipes
-        air. Ask Mike the brush height.
+      - **`SA_CLEAN_NOZZLE` wipes at the current Z** (load_park_z, 50).
+        Answered 2026-12-03: that is right. The brush is on the gantry and
+        moves with the toolhead in Z, so it meets the nozzle at any height
+        (Mike). `_CLEAN_NOZZLE`'s Z10 is only a travel height.
       - **The T1 and T3 boundaries fit a gcode_z_offset that is too large:**
         a gap when the tool starts, and a bulge when T0 returns (this
         morning's report). The update did not change the offsets, and the
@@ -226,24 +226,39 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
            No better means drag between the entry and the extruder. Look at
            encoder 5's wheel next.
 
-      **Pickup wipe installed AND loaded 2026-12-03 (Klipper RESTART 01:30,
-      ready, `_WIPE_NOZZLE` x/y/z read back). Not yet run.** Test it with
-      hot T changes before a print: no crash_gcode, and the nozzle reaches
-      the bristles.
+      **Pickup wipe installed 2026-12-03. Not yet run.** Test it with hot T
+      changes before a print: no crash_gcode, and the nozzle is brushed.
       `Toolchanger/toolchanger.cfg` pickup_gcode wipes at the brush when the
       picked-up nozzle is at or above min_extrude_temp. The brush location
-      moved into `_WIPE_NOZZLE`'s variables (x 80, y 350, z 10), and
-      `_CLEAN_NOZZLE` now reads them too. Backups `*.2026-12-03-010356.bkp`.
+      moved into `_WIPE_NOZZLE`'s variables (x 80, y 350), and
+      `_CLEAN_NOZZLE` now reads them too. The brush and the pad are on the
+      gantry and move with the toolhead (Mike, 2026-12-03), so they reach
+      the nozzle at any height up to 540, the highest a cleaning can be done
+      at (`_WIPE_NOZZLE` `variable_max_z`). A pickup leaves the toolhead at
+      554.2-555.0, so it drops to 540 at safe_y, then wipes. **Then it rides
+      down to the print's height parked on the cooling pad** (Mike: "park on
+      the cooling pad on the ride down z"), so ooze on the way down lands in
+      the pad. The first version dropped to Z10 at the brush on the belief
+      the brush was fixed there; it was replaced the same day, before it
+      ever ran.
       **Proven in the emulator (tests/update_compat stage `sim`, branch
       `emulator`, `pickup_wipe`):**
-      - It wipes every hot pickup at Z10, and no cold one.
-      - Crash detection is off while it brushes.
-      - It climbs over a 12mm part before leaving.
-      - Two broken copies (no climb; crash detection on) are each caught.
-      What the machine still has to show: the nozzle actually reaches the
-      bristles, and brushing does not trip Tap.
-      **And `SA_CLEAN_NOZZLE` is fixed** (8f9c10c, `variable_z`). On the
-      printer it needs `variable_z: 10` in user.cfg.
+      - It wipes every hot pickup at Z540 with no Z move during the wipe,
+        and no cold one.
+      - It then rides down on the pad and stops exactly where the print
+        left off. A pickup with no Z to restore wipes and skips the pad.
+      - Crash detection is off while it brushes and on the pad.
+      - Nothing travels through the printed part.
+      - Four broken copies (the Z10 descent; brushing at 554 without the
+        drop; no pad; crash detection on) are each caught.
+      What the machine still has to show: the strokes reach the bristles,
+      the nozzle sits on the pad, and neither trips Tap. Cost: the pad trip
+      is ~174mm at F5000, about 2s per hot pickup (estimated from the macro,
+      not measured). The second is likely: every saved Klipper
+      log shows crash_gcode never fired, across ~130 loads that ended in the
+      autoloader's own brush wipe.
+      `SA_CLEAN_NOZZLE` needs no change: it wipes at `load_park_z` and has
+      always reached the gantry brush.
 
       **Why the docked nozzles ooze:** the slicer profile is set up as ONE
       nozzle fed six filaments (`single_extruder_multi_material = 1`,

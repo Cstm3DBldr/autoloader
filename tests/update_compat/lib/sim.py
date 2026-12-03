@@ -38,14 +38,9 @@ GCODES = S.PD + "/gcodes"
 # Edits planned for the printer's own (untracked) config, applied to the test
 # copy until they are on the printer -- then the pulled config already has
 # them and these are skipped. (file relative to config/, marker, text)
-PRINTER_EDITS = [
-    ("autoloader/user.cfg", "variable_z: 10",
-     "\n# >>> brush (2026-12-03): the autoloader's post-load wipe reaches the\n"
-     "# bristles. The same height as _WIPE_NOZZLE's variable_z in macros.cfg\n"
-     "# -- change both.\n"
-     "[gcode_macro SA_CLEAN_NOZZLE]\n"
-     "variable_z: 10\n"),
-]
+# Empty: the one it held (a brush height for SA_CLEAN_NOZZLE in user.cfg) was
+# withdrawn on 2026-12-03 -- the brush is on the gantry and needs no height.
+PRINTER_EDITS = []
 
 
 GENERATED = ("pin_aliases.cfg", "hardware.cfg", "parameters.cfg")
@@ -288,17 +283,21 @@ def tool_changes(trace):
 
 
 def brush_visits(trace):
-    """Contiguous runs of moves inside the brush, with tool and lowest z."""
+    """Contiguous runs of moves inside the brush, with tool and z range."""
     runs, cur = [], None
-    for m in trace:
+    for i, m in enumerate(trace):
         if m.get("kind") != "move":
             continue
         if m["brush"]:
             if cur is None:
-                cur = {"tool": m["tool"], "zmin": m["zp"], "moves": 0,
-                       "crash_active": False}
+                cur = {"tool": m["tool"], "zmin": m["zp"], "zmax": m["zp"],
+                       "raw_zmax": m["z"], "moves": 0, "crash_active": False,
+                       "start": i, "end": i}
             cur["moves"] += 1
+            cur["end"] = i
+            cur["raw_zmax"] = max(cur["raw_zmax"], m["z"])
             cur["zmin"] = min(cur["zmin"], m["zp"])
+            cur["zmax"] = max(cur["zmax"], m["zp"])
             cur["crash_active"] |= bool(m["crash"])
         elif cur is not None:
             runs.append(cur)
@@ -306,6 +305,25 @@ def brush_visits(trace):
     if cur:
         runs.append(cur)
     return runs
+
+
+PAD_XY = (30.0, 350.0)   # where the printer's PARK_ON_COOLING_PAD ends
+
+
+def ride_after(trace, visit):
+    """The first move after a brush visit that changes Z: where the ride
+    down happened, and whether the nozzle sat on the cooling pad for it."""
+    for m in trace[visit["end"] + 1:]:
+        if m.get("kind") != "move":
+            continue
+        if abs(m["zp"] - m["z0p"]) > 0.01:
+            on_pad = (abs(m["x"] - PAD_XY[0]) < 0.5 and abs(m["y"] - PAD_XY[1]) < 0.5
+                      and abs(m["x0"] - PAD_XY[0]) < 0.5
+                      and abs(m["y0"] - PAD_XY[1]) < 0.5)
+            return {"tool": m["tool"], "on_pad": on_pad, "from": m["z0p"],
+                    "to": m["zp"], "crash": m["crash"],
+                    "xy": (m["x"], m["y"])}
+    return None
 
 
 # ── scenarios ────────────────────────────────────────────────────────────────
@@ -324,13 +342,17 @@ def home(m):
 def sc_pickup_wipe(m):
     """The pickup wipe, in a print: T0 -> T1 (hot) -> T0, then a cold T2.
 
-    The part stands UNDER the route from the brush back to the print
-    (X60-100, Y260-300) and is 12mm tall at the first change -- taller than
-    the brush -- so a wipe that left the brush at bristle height would pass
-    through it. Proves from the move record: every hot pickup wipes at the
-    brush height, crash detection is never active while the nozzle is in the
-    bristles, no travel goes below printed material, and a cold pickup does
-    not wipe."""
+    The brush and the cooling pad are on the gantry, so they meet the nozzle
+    at any height up to _WIPE_NOZZLE's max_z (540). A pickup ends at 554-555,
+    so the wipe drops to max_z first, brushes there, then the nozzle rides the
+    rest of the way down to the print's height parked on the pad. The part
+    stands under the route from the brush back to the print (X60-100,
+    Y260-300), 12mm tall at the first change. Proves from the move record:
+    every hot pickup wipes at max_z with no Z move during it, then rides down
+    on the pad to exactly where the print left off; crash
+    detection is off in the bristles and on the pad; no travel goes below
+    printed material; a cold pickup does neither; and a hot pickup with no
+    Z to restore wipes but skips the pad."""
     checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
     if not m.ready():
         return checks
@@ -352,21 +374,65 @@ def sc_pickup_wipe(m):
     checks.append(chk("print completes", end == "complete", "print_stats %s" % end))
     visits = brush_visits(tr)
     changes = tool_changes(tr)
-    brush_z = 10.0
     hot = [v for v in visits if v["tool"] in (0, 1)]
     checks.append(chk("each hot pickup wipes at the brush",
-                      len(hot) >= 2 and all(abs(v["zmin"] - brush_z) < 0.15 for v in hot),
+                      len(hot) >= 2 and all(v["moves"] >= 5 for v in hot),
                       "visits %s; changes %s" % (visits, changes)))
-    checks.append(chk("cold pickup (T2) does not wipe",
-                      not any(v["tool"] == 2 for v in visits),
-                      "T2 visits %s" % [v for v in visits if v["tool"] == 2]))
+    st = m.query({"gcode_macro _WIPE_NOZZLE": ["max_z"]})
+    max_z = float(st.get("gcode_macro _WIPE_NOZZLE", {}).get("max_z", -999))
+    checks.append(chk("the wipe is at max_z (540), with no Z move",
+                      bool(hot) and all(v["zmax"] - v["zmin"] < 0.01
+                                        and abs(v["raw_zmax"] - max_z) < 0.01
+                                        for v in hot),
+                      "max_z %s; visits (tool, raw z) %s"
+                      % (max_z, [(v["tool"], v["raw_zmax"]) for v in hot])))
+    rides = []
+    for v in hot:
+        r = ride_after(tr, v)
+        last_e = [x["zp"] for x in tr[:v["start"]]
+                  if x.get("kind") == "move" and x["e"] > 0]
+        rides.append((v["tool"], r, last_e[-1] if last_e else None))
+    checks.append(chk("rides down on the cooling pad after the wipe",
+                      bool(rides) and all(r and r["on_pad"] and r["tool"] == t
+                                          and r["from"] - r["to"] > 50
+                                          for t, r, _ in rides),
+                      "rides %s" % [(t, r) for t, r, _ in rides]))
+    # where it left off = the last layer plus square_layers' 0.4mm hop
+    checks.append(chk("the ride ends where the print left off",
+                      bool(rides) and all(r and z is not None
+                                          and abs(r["to"] - (z + 0.4)) < 0.05
+                                          for _t, r, z in rides),
+                      "ends %s" % [(t, r and r["to"], z) for t, r, z in rides]))
+    pad_t2 = [m_ for m_ in tr if m_.get("kind") == "move" and m_["tool"] == 2
+              and abs(m_["x"] - PAD_XY[0]) < 0.5 and abs(m_["y"] - PAD_XY[1]) < 0.5]
+    checks.append(chk("cold pickup (T2) neither wipes nor parks",
+                      not any(v["tool"] == 2 for v in visits) and not pad_t2,
+                      "T2 visits %s, pad moves %d"
+                      % ([v for v in visits if v["tool"] == 2], len(pad_t2))))
     taps = [e for e in tr if e.get("kind") == "event"
             and e.get("name") == "tap_pressed" and e.get("crash_active")]
-    checks.append(chk("crash detection off in the bristles", not taps,
-                      "%d presses with crash detection on" % len(taps)))
+    on = [v for v in visits if v["crash_active"]] + \
+        [r for _t, r, _z in rides if r and r["crash"]]
+    checks.append(chk("crash detection off in the bristles", not taps and not on,
+                      "%d brush visits or pad rides with crash detection on, "
+                      "%d presses" % (len(on), len(taps))))
     hits = collisions(tr)
     checks.append(chk("no travel through printed material", not hits,
                       "%d: %s" % (len(hits), hits[:5])))
+    # A hot pickup that restores X/Y only: nothing to ride down, so no pad.
+    m.g("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220")
+    m.g("SIM_MARK TEXT=xy_only")
+    st, out = m.g("SELECT_TOOL T=1 RESTORE_AXIS=XY", 120, expect="any")
+    tr2 = m.trace()
+    mark = max([i for i, e in enumerate(tr2) if e.get("kind") == "event"
+                and e.get("name") == "mark" and e.get("text") == "xy_only"] or [0])
+    late = [v for v in brush_visits(tr2) if v["start"] > mark]
+    r = ride_after(tr2, late[0]) if late else None
+    checks.append(chk("no Z to restore: wipes, and skips the pad",
+                      st == "ok" and len(late) == 1 and late[0]["tool"] == 1
+                      and not (r and r["on_pad"]),
+                      "%s; visits %s; ride %s" % (st, late, r)))
+    m.g("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=0")
     return checks
 
 
@@ -458,12 +524,12 @@ def sc_pause_load(m):
 
 
 def sc_clean_nozzle(m):
-    """The autoloader's post-load wipe reaches the brush (fix 2026-12-03).
+    """The autoloader's post-load wipe: SA_LOAD on a loaded path, idle.
 
-    SA_LOAD on a loaded path, idle: heat, purge, then SA_CLEAN_NOZZLE. Before
-    the fix the wipe ran at load_park_z (50mm) and never touched the brush.
-    It must now wipe at the bristle height, with crash detection off there,
-    and climb back to the park height before it leaves the brush."""
+    Heat, purge, then SA_CLEAN_NOZZLE. The brush is on the gantry, so the wipe
+    brushes at load_park_z with no Z move. Also the wiggle check's wording on
+    a loaded path (fix 2026-12-03): a sensor that still reads filament through
+    a 5mm retract is continuous filament, not a jam."""
     checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
     if not m.ready():
         return checks
@@ -477,26 +543,14 @@ def sc_clean_nozzle(m):
                        or "toolhead sensor" in l][:2]))
     tr = m.trace()
     visits = [v for v in brush_visits(tr) if v["tool"] == 2]
-    checks.append(chk("the wipe reaches the bristles (z 10)",
-                      bool(visits) and abs(visits[0]["zmin"] - 10.) < 0.15,
+    checks.append(chk("the wipe brushes the nozzle",
+                      bool(visits) and visits[0]["moves"] >= 5,
                       "T2 brush visits %s" % visits))
-    taps = [e for e in tr if e.get("kind") == "event"
-            and e.get("name") == "tap_pressed" and e.get("crash_active")]
-    checks.append(chk("crash detection off in the bristles", not taps,
-                      "%d presses with crash detection on" % len(taps)))
-    # every move that leaves the brush box must start at the park height
-    low_exit = []
-    inside = False
-    for r in tr:
-        if r.get("kind") != "move":
-            continue
-        x0, x1, y0, y1 = 36, 74, 344, 356
-        was = x0 <= r["x0"] <= x1 and y0 <= r["y0"] <= y1
-        now = x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1
-        if was and not now and r["z0p"] < 49.9:
-            low_exit.append((r["x0"], r["y0"], r["z0p"]))
-    checks.append(chk("leaves the brush only at the park height",
-                      not low_exit, "low exits %s" % low_exit[:5]))
+    checks.append(chk("the wipe is at load_park_z, with no Z move",
+                      bool(visits) and all(v["zmax"] - v["zmin"] < 0.01
+                                           and abs(v["zmin"] - 50.) < 0.15
+                                           for v in visits),
+                      "T2 brush visits %s" % [(v["zmin"], v["zmax"]) for v in visits]))
     st = m.query({"gcode_move": ["gcode_position"]})
     z = st.get("gcode_move", {}).get("gcode_position", [0, 0, 0])[2]
     checks.append(chk("ends at load_park_z", abs(z - 50.) < 0.01, "Z %.3f" % z))
@@ -563,15 +617,12 @@ def sc_pause_dialogs(m):
             on = r.get("text") == "ops_start"
         elif on and r.get("kind") == "move":
             ops.append(r)
-    # Below the paused height only at the brush, which wipes at its own
-    # height by design; anywhere else a reload must stay up.
-    def at_brush(r):
-        return 30 <= r["x"] <= 85 and 340 <= r["y"] <= 356 and \
-            30 <= r["x0"] <= 85 and 340 <= r["y0"] <= 356
-    low = [r for r in ops if r["zp"] < s0["z"] - 1.0 and not at_brush(r)]
-    checks.append(chk("Z below the paused height only at the brush",
+    # A reload never goes below the paused height -- the brush included, which
+    # is on the gantry and needs no Z move.
+    low = [r for r in ops if r["zp"] < s0["z"] - 1.0]
+    checks.append(chk("Z never below the paused height",
                       bool(ops) and not low,
-                      "paused at Z%.2f; %d low moves away from the brush %s"
+                      "paused at Z%.2f; %d low moves %s"
                       % (s0["z"], len(low), [(r["x"], r["y"], r["zp"])
                                              for r in low[:4]])))
     m.g("RESUME", 120)
@@ -1017,8 +1068,8 @@ def negative(base_fn, must_fail, mutation):
     return fn
 
 
-WIPE_CLIMB = "      G0 Z{clear_z} F{fast}\n"
-WIPE_STOP = "      STOP_TOOL_PROBE_CRASH_DETECTION\n      G0 Z{brush_z}"
+WIPE_CALL = "      STOP_TOOL_PROBE_CRASH_DETECTION\n      _WIPE_NOZZLE\n"
+CLEAN_APPROACH = "    G0 X80 Y350 F5000   ; approach brush\n"
 
 SCENARIOS = {
     # (variant, ref, expect): expect "pass", or "bug" for a tree from before
@@ -1027,11 +1078,11 @@ SCENARIOS = {
                                    ("baseline", "85abd99^", "bug")]),
     "clean_nozzle": (sc_clean_nozzle, [("candidate", None, "pass"),
                                        ("baseline", "origin/printer-dev", "bug")]),
-    "clean_nozzle_neg_no_climb": (negative(
-        sc_clean_nozzle, "leaves the brush only at the park height",
-        mutate_cfg("autoloader/macros.cfg",
-                   "      G0 Z{z_in} F1500  ; back to the arrival height before "
-                   "leaving the brush\n", "")),
+    # The fault withdrawn on 2026-12-03: the wipe dropping to a brush height.
+    "clean_nozzle_neg_z_move": (negative(
+        sc_clean_nozzle, "the wipe is at load_park_z, with no Z move",
+        mutate_cfg("autoloader/macros.cfg", CLEAN_APPROACH,
+                   CLEAN_APPROACH + "    G0 Z10 F1500\n")),
         [("candidate", None, "pass")]),
     "high_speed": (sc_high_speed, [("candidate", None, "pass")]),
     "material_check": (sc_material_check, [("candidate", None, "pass"),
@@ -1049,14 +1100,31 @@ SCENARIOS = {
     "pause_dialogs": (sc_pause_dialogs, [("candidate", None, "pass"),
                                          ("baseline", "origin/printer-dev", "bug")]),
     "pickup_wipe": (sc_pickup_wipe, [("candidate", None, "pass")]),
-    "pickup_wipe_neg_no_climb": (negative(
-        sc_pickup_wipe, "no travel through printed material",
-        mutate_cfg("Toolchanger/toolchanger.cfg", WIPE_CLIMB, "")),
+    # The pickup wipe as first installed: down to Z10 at the brush.
+    "pickup_wipe_neg_z_move": (negative(
+        sc_pickup_wipe, "the wipe is at max_z (540), with no Z move",
+        mutate_cfg("Toolchanger/toolchanger.cfg", WIPE_CALL,
+                   "      STOP_TOOL_PROBE_CRASH_DETECTION\n"
+                   "      G0 Z{10 + tool.gcode_z_offset|float} F{fast}\n"
+                   "      _WIPE_NOZZLE\n")),
+        [("candidate", None, "pass")]),
+    # The second version: brushing at the pickup height, 554-555, above the
+    # 540 a nozzle cleaning can be done at.
+    "pickup_wipe_neg_too_high": (negative(
+        sc_pickup_wipe, "the wipe is at max_z (540), with no Z move",
+        mutate_cfg("Toolchanger/toolchanger.cfg",
+                   "      G0 Z{wipe_z} F{fast}\n", "")),
+        [("candidate", None, "pass")]),
+    # No pad: the ride down happens beside the brush instead.
+    "pickup_wipe_neg_no_pad": (negative(
+        sc_pickup_wipe, "rides down on the cooling pad after the wipe",
+        mutate_cfg("Toolchanger/toolchanger.cfg",
+                   "        PARK_ON_COOLING_PAD\n", "")),
         [("candidate", None, "pass")]),
     "pickup_wipe_neg_crash_on": (negative(
         sc_pickup_wipe, "crash detection off in the bristles",
-        mutate_cfg("Toolchanger/toolchanger.cfg", WIPE_STOP,
-                   "      G0 Z{brush_z}")),
+        mutate_cfg("Toolchanger/toolchanger.cfg", WIPE_CALL,
+                   "      _WIPE_NOZZLE\n")),
         [("candidate", None, "pass")]),
 }
 

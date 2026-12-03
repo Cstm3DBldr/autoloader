@@ -104,21 +104,36 @@ knows what manual hooks to reapply.
   is preserved on the printer as `toolchanger.cfg.2026-05-05-215614.bkp`.
 
 - **Pickup wipe, 2026-12-03** (Mike: "include a nozzle cleaning when it
-  picks up a new tool head"). Backups `*.2026-12-03-010356.bkp`.
+  picks up a new tool head"). Backups of the files before any wipe:
+  `*.2026-12-03-010356.bkp`. The current version was installed 12:54 and
+  loaded (RESTART, ready); not yet run on the machine.
   - `Toolchanger/toolchanger.cfg` pickup_gcode now wipes at the brush
     whenever the nozzle it picked up is at or above min_extrude_temp. That
     replaced the commented `#_WIPE_NOZZLE`, which would have swept X along
     the row of docks.
   - Crash detection is off while it brushes.
-  - It climbs back to the print's height before it leaves the brush.
-  - `macros.cfg`: the brush location is `_WIPE_NOZZLE`'s `variable_x/y/z`
-    (80, 350, 10), and `_CLEAN_NOZZLE` reads them.
-  - The autoloader's own `SA_CLEAN_NOZZLE` now takes `variable_z` from
-    `user.cfg`. Fixed on branch `emulator` (8f9c10c), not on the printer
-    yet. Its user.cfg needs `[gcode_macro SA_CLEAN_NOZZLE] variable_z: 10`.
-    That repeats `_WIPE_NOZZLE`'s z, and nothing can compare them: one is
-    the printer's own macros.cfg, the other its untracked user.cfg. Change
-    both. Until then the autoloader's clean wipes at Z50, above the brush.
+  - **The brush and the cooling pad are on the gantry** and move with the
+    toolhead in Z, so they meet the nozzle at any height up to **540, the
+    highest a nozzle cleaning can be done at** (Mike). That limit is
+    `_WIPE_NOZZLE`'s `variable_max_z`. A pickup leaves the toolhead at
+    554.2-555.0 (park_z 550.2-551.0, plus the path's +4), so the wipe first
+    drops to 540 at safe_y, clear of the docks, then brushes.
+  - **Then it rides down to the print's height parked on the cooling pad**
+    (`PARK_ON_COOLING_PAD`, then `G0 Z` to the restore height), so ooze on
+    the way down goes into the pad (Mike: "park on the cooling pad on the
+    ride down z if the cleaning finishes before it reaches the print
+    height"). The wipe always finishes first. It is not spread over the
+    ride: with max_z_accel 400 against XY's 20000, Z would stop at every
+    stroke end. No Z to restore, no pad.
+  - `macros.cfg`: the brush location is `_WIPE_NOZZLE`'s `variable_x/y`
+    (80, 350), and `_CLEAN_NOZZLE` reads them. `variable_max_z: 540` sits
+    beside them.
+  - The first version, installed at 01:03, dropped Z to 10 at the brush on
+    every hot pickup, all the way from ~554 during a print. It was based on
+    the belief that the brush sat at a fixed Z10. It was replaced at 12:54,
+    before it ever ran; that version is `*.2026-12-03-125455.bkp`.
+    The autoloader's `SA_CLEAN_NOZZLE` needs nothing either: it wipes at
+    `load_park_z`, and has always reached the brush.
 
 - **The 2026-12-02 software update** (Mike: "merge and update all files
   needed"). Each edited file has a `<file>.2026-12-02-HHMMSS.bkp` beside it.

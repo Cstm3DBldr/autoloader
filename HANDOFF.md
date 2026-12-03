@@ -231,7 +231,9 @@ machine yet.
   models:
   - speed-dependent slip (`FLOW_LIMIT`), grip, jams, a finite spool, and a
     loose piece in the toolhead;
-  - the docked probes, and the brush pressing Tap.
+  - the docked probes, and the brush. The brush is on the gantry, so the
+    nozzle is in it at any Z; whether it presses Tap is a switch, off by
+    default.
 - Every toolhead move is recorded.
 - `lib/sim.py` holds the scenarios. A fix is proven as a difference: a tree
   from before it reproduces the fault, and deliberately broken copies prove
@@ -243,7 +245,6 @@ machine yet.
 - **Already on printer-dev:** 85abd99, the paused-load remount. The tree
   before it reproduces all four faults seen on the machine.
 - **New, emulator-proven:**
-  - `SA_CLEAN_NOZZLE` reaches the brush (`variable_z`);
   - a paused print gets all its heaters back, and its tool hot;
   - the wiggle no longer reports a false jam;
   - the flow watch;
@@ -255,9 +256,10 @@ machine yet.
 
 **To deploy** (Mike's go): merge `emulator` into printer-dev, pull on the
 printer, then do these once:
-- add `[gcode_macro SA_CLEAN_NOZZLE]` / `variable_z: 10` to user.cfg;
 - run `SA_HIGH_SPEED ENABLE=1`;
 - restart Klipper.
+(A `variable_z` brush height for `SA_CLEAN_NOZZLE` was added overnight and
+withdrawn the same day: the brush is on the gantry and needs none.)
 Then the machine checks in TODO.md.
 
 ## Where things stand — 2026-10-11

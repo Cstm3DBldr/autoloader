@@ -543,16 +543,9 @@ gcode:
 
 ### `SA_CLEAN_NOZZLE`
 
-Wipes the nozzle on your brush after a load, while the nozzle is still hot. The macro ships in `autoloader/macros.cfg`, which every update replaces — so set your brush **height** in `user.cfg`:
+Wipes the nozzle on your brush after a load, while the nozzle is still hot. **Do not change Z** — keep all moves at the current height so the autoloader can hold `load_park_z`. That suits a brush mounted to the gantry, as on the developer's Voron: it moves with the toolhead in Z, so it meets the nozzle at any height.
 
-```ini
-[gcode_macro SA_CLEAN_NOZZLE]
-variable_z: 10      # nozzle height at which it reaches the bristles
-```
-
-With `z` set, the nozzle crosses to the brush at the height it arrived at (after a load, `load_park_z`), drops to `z` there, wipes, and climbs back to its arrival height **before** it leaves — so a paused print is never crossed low. Tap crash detection, where the printer has it, is off for the wipe. `z` 0, the default, wipes at whatever height the nozzle is at, which after a load is above most brushes: set it.
-
-The X/Y strokes are the developer's brush at the back left (X40–80, Y348–350). To move them, copy the whole macro into `user.cfg`.
+The X/Y strokes are the developer's brush at the back left (X40–80, Y348–350). `autoloader/macros.cfg` is replaced on every update, so to move them, copy the whole macro into `user.cfg`.
 
 Set `clean_nozzle_enabled: False` in `parameters.cfg` (or `user.cfg`) to skip nozzle wiping entirely.
 

@@ -37,11 +37,14 @@
 #
 # The toolhead. Every toolhead.move is recorded with the mounted tool, the
 # physical nozzle height (raw Z minus that tool's gcode_z_offset), and
-# whether Tap crash detection was active. The brush: a nozzle inside the
-# brush box at or below the bristle height reads as a Tap trigger -- the
-# conservative assumption -- and fires tool_probe_endstop's crash path for
-# real if crash detection is active, which runs crash_gcode exactly as the
-# printer would.
+# whether Tap crash detection was active. The brush is on the gantry, so it
+# moves with the toolhead in Z: a nozzle inside the brush box is in the
+# bristles at ANY height (Mike, 2026-12-03). With brush_triggers_tap set, the
+# bristles read as a Tap trigger and fire tool_probe_endstop's crash path for
+# real if crash detection is active, as crash_gcode would on the printer. It
+# defaults off: in every saved Klipper log the printer's crash_gcode has never
+# fired, across ~130 loads that ended with the autoloader's brush wipe. The
+# checks read the crash-detection flag on the brush moves instead.
 #
 # Docked-tool probes follow the tool actually on the shuttle, so tool changes
 # and DETECT_ACTIVE_TOOL_PROBE work across a whole print.
@@ -81,8 +84,7 @@ class FilamentSim:
         self.gcode = self.printer.lookup_object('gcode')
         self.brush_box = [float(v) for v in
                           config.get('brush_box', '36,74,344,356').split(',')]
-        self.brush_contact = config.getfloat('brush_contact', 0.5)
-        self.brush_triggers_tap = config.getboolean('brush_triggers_tap', True)
+        self.brush_triggers_tap = config.getboolean('brush_triggers_tap', False)
         # entry sensor, mm upstream of the drive gear
         self.entry_offset = config.getfloat('entry_offset', -30.)
         self.paths = []
@@ -472,21 +474,14 @@ class FilamentSim:
         if self.trace_on:
             self.trace.append(rec)
 
-    def _in_brush(self, x, y, zphys):
+    def _in_brush(self, x, y):
         x0, x1, y0, y1 = self.brush_box
-        brush = self.printer.lookup_object('gcode_macro _WIPE_NOZZLE', None)
-        bz = 10.
-        if brush is not None:
-            try:
-                bz = float(brush.variables.get('z', 10))
-            except Exception:
-                pass
-        return x0 <= x <= x1 and y0 <= y <= y1 and zphys <= bz + self.brush_contact
+        return x0 <= x <= x1 and y0 <= y <= y1
 
     def _note_toolhead(self, old, new, speed, de, tool):
         off = self._tool_z_offset(tool)
         zphys = new[2] - off
-        in_brush = self._in_brush(new[0], new[1], zphys)
+        in_brush = self._in_brush(new[0], new[1])
         if self.brush_triggers_tap and in_brush != self.tap_pressed:
             self.tap_pressed = in_brush
             self._tap(in_brush)
