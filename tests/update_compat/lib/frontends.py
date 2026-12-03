@@ -321,7 +321,7 @@ def run_klipperscreen(run_dir, kdir, venv, outdir):
                           stderr=subprocess.STDOUT, env=env, cwd=kdir,
                           start_new_session=True)
     state, guide_sent = {}, False
-    deadline = time.time() + 240
+    deadline = time.time() + 360     # panels, the follow, then the guide walk
     while time.time() < deadline and ks.poll() is None:
         try:
             state = json.load(open(driver_out))
@@ -378,6 +378,14 @@ def ks_verdict(state, variant):
                 "detail": {"followed": state.get("guide_followed"),
                            "after_s": state.get("guide_followed_after"),
                            "top_panel": state.get("top_panel")}})
+    walk = state.get("guide_walk") or []
+    total = max([w.get("total") or 0 for w in walk] or [0])
+    bad = [w for w in walk if w.get("shown") != w.get("want")
+           or not w.get("on_screen") or w.get("child") != "step%d" % (w["want"] - 1)]
+    out.append({"check": "guide walked page by page on the touchscreen (%d pages)" % total,
+                "outcome": "PASS" if walk and total and len(walk) == total and not bad
+                else "FAIL",
+                "detail": {"pages": len(walk), "total": total, "mismatched": bad[:4]}})
     sa_probs = [p for p in state.get("ks_log_problems", [])
                 if "sa_" in p or "autoloader" in p.lower()]
     out.append({"check": "no autoloader tracebacks in KlipperScreen.log",

@@ -1029,6 +1029,15 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       dropping out of the guide, with step 12's grid showing millimetres and
       its three-button prompt readable.
 
+      **Emulator, 2026-12-03 (stage `ks`, the printer's KlipperScreen at
+      800x480):** opened from outside, the touchscreen follows. Paged from
+      the printer side, it shows every page, 13 with the new "Full speed",
+      and never drops out. Step 12's grid shows millimetres (96.6mm, 97.7mm,
+      100.0mm from this printer's data). There is a screenshot per page in
+      `results/ks/target__candidate/screens/guide_NN.png`.
+      Not covered: step 12's three-button nozzle-hunt prompt, which needs
+      the calibration itself running. That and a real pass are still the
+      machine's.
 - [ ] **Mid-print runout stage 1 is built but the `low` branch is UNVERIFIED.**
       *Note, 2026-09-29:* from 2026-09-12 to 2026-09-29 this code was not on
       any branch at all — 91f15b2 deleted it while its message described
