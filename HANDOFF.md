@@ -218,9 +218,10 @@ Nothing on the Voron was changed by that work.
 
 ## The emulator, and what it proved — 2026-12-03 overnight
 
-Mike: "start building and testing every thing in the test enviroment". All
-of it is on branch **`emulator`**. None of it is on printer-dev or the
-machine yet.
+Mike: "start building and testing every thing in the test enviroment". It
+was built on branch **`emulator`**, then fast-forwarded into printer-dev
+(2a34e4d) and deployed on 2026-12-03 at 17:36 (Mike: "yes merge it"). See
+"Deployed" below. Nothing new has run on the machine yet.
 
 **The harness.** Stage `sim` of `tests/update_compat`:
 - `bash tests/update_compat/run.sh --no-pull sim[:name,...]`.
@@ -254,13 +255,23 @@ machine yet.
 - **Existing code, now exercised:** load retries, give-up, park refusal,
   force-clear, and the runout stage-1 `low` branch.
 
-**To deploy** (Mike's go): merge `emulator` into printer-dev, pull on the
-printer, then do these once:
-- run `SA_HIGH_SPEED ENABLE=1`;
-- restart Klipper.
-(A `variable_z` brush height for `SA_CLEAN_NOZZLE` was added overnight and
-withdrawn the same day: the brush is on the gantry and needs none.)
-Then the machine checks in TODO.md.
+**Deployed 2026-12-03 17:36.** printer-dev went 8cec081 -> 2a34e4d as a
+fast-forward, and `git diff origin/printer-dev emulator` is empty.
+- On the printer: pull, then `post_update.sh`.
+  - The regenerated `parameters.cfg` gained the flow-watch and
+    material-check settings and kept all 11 tuned values.
+  - `hardware.cfg` and `pin_aliases.cfg` are unchanged.
+- Restarts: the Klipper service (after `can_restart.py`, ready) and
+  KlipperScreen (the PID changed).
+- `SA_HIGH_SPEED ENABLE=1` was run once; `sa_high_speed_moves = True`.
+- Checks: 0 tracebacks in either log. `SA_HIGH_SPEED`,
+  `SA_SKIP_MATERIAL_CHECK` and `SA_PURGE_TAIL` are registered. The status
+  object carries `high_speed_moves`, `flow_ratio` and `flow_alert`.
+- Pre-deploy copies are in `~/printer-backups/pre-emulator-2026-12-03-173631/`.
+- (A `variable_z` brush height for `SA_CLEAN_NOZZLE` was added overnight and
+  withdrawn the same day: the brush is on the gantry and needs none.)
+
+Next are the machine checks in TODO.md, once Mike allows motion.
 
 ## Where things stand — 2026-10-11
 
