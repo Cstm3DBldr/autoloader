@@ -890,6 +890,55 @@ def sc_material_check(m):
     return checks
 
 
+def sc_high_speed(m):
+    """The high-speed switch (TODO 'A high-speed switch, and a last guide
+    page'). Absent means OFF: a load's blast runs at feed_speed. Turned on,
+    the next blast runs at the encoder's measured top speed. Guide page 13
+    shows the state; the choice is stored in variables.cfg."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    st = m.query({"autoloader": ["high_speed_moves", "blast_speed",
+                                 "encoder_max_speed", "guide_pages"]}).get("autoloader", {})
+    fs = st.get("blast_speed")
+    checks.append(chk("absent = off, blasting at feed_speed",
+                      st.get("high_speed_moves") is False and fs and fs < 100,
+                      "high_speed %s blast %s (encoder max %s)"
+                      % (st.get("high_speed_moves"), fs, st.get("encoder_max_speed"))))
+    pages = st.get("guide_pages") or []
+    last = pages[-1] if pages else {}
+    checks.append(chk("guide has 13 pages, the last is Full speed, showing slow",
+                      len(pages) == 13 and last.get("title") == "Full speed"
+                      and "Slow" in str(last),
+                      "%d pages; last %s" % (len(pages), str(last)[:160])))
+    m.g("SIM_FILAMENT TOOL=4 STATE=parked")
+    m.g("SA_SET_STATE TOOL=4 STATE=partial")
+    _s, said = m.g("SA_LOAD TOOL=4", 1200)
+    checks.append(chk("slow: the load blasts at feed_speed",
+                      ("at %.0fmm/s" % fs) in said,
+                      [l for l in said.splitlines() if "Blast" in l][:1]))
+    m.g("SA_RESPOND VALUE=park", 600, expect="any")
+    m.g("SA_HIGH_SPEED ENABLE=1")
+    st = m.query({"autoloader": ["high_speed_moves", "blast_speed",
+                                 "encoder_max_speed", "guide_pages"]}).get("autoloader", {})
+    mx = st.get("encoder_max_speed")
+    checks.append(chk("on: blast speed is the encoder's measured top",
+                      st.get("high_speed_moves") is True and st.get("blast_speed") == mx,
+                      "blast %s, encoder max %s" % (st.get("blast_speed"), mx)))
+    last = (st.get("guide_pages") or [{}])[-1]
+    checks.append(chk("page 13 now shows full speed", "Full speed" in str(last.get("status", last)),
+                      str(last)[:160]))
+    _s, said = m.g("SA_UNLOAD TOOL=4", 1200)
+    checks.append(chk("full: the unload blasts at the measured top",
+                      ("at %.0fmm/s" % mx) in said,
+                      [l for l in said.splitlines() if "Blast" in l][:1]))
+    vf = open(S.PD + "/config/autoloader/variables.cfg").read()
+    checks.append(chk("stored in variables.cfg", "sa_high_speed_moves = True" in vf,
+                      [l for l in vf.splitlines() if "high_speed" in l]))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -931,6 +980,7 @@ SCENARIOS = {
                    "      G0 Z{z_in} F1500  ; back to the arrival height before "
                    "leaving the brush\n", "")),
         [("candidate", None, "pass")]),
+    "high_speed": (sc_high_speed, [("candidate", None, "pass")]),
     "material_check": (sc_material_check, [("candidate", None, "pass"),
                                            ("baseline", "origin/printer-dev", "bug")]),
     "force_clear": (sc_force_clear, [("candidate", None, "pass")]),

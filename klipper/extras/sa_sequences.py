@@ -958,14 +958,12 @@ class SASequences:
         motion = owner.motion
         enc = owner._encoder(path)
 
-        sv = owner.printer.lookup_object('save_variables', None)
-        saved_max   = float(sv.allVariables.get('encoder_max_speed', 0)) if sv else 0
         # No second derate. encoder_max_speed is ALREADY the sweep's safe
         # figure -- 80%% of the fastest speed that counted reliably on the
         # slowest path. Taking another 25%% off ran a 200mm/s channel at
         # 120, which is 60%% of what was measured, and makes the
         # calibration something the machine does not actually use.
-        blast_speed = saved_max if saved_max > 0 else 75.0
+        blast_speed = owner.blast_speed()
         target      = owner._bowden_lengths[path]
 
         start_enc = enc.get_distance()
@@ -2054,9 +2052,7 @@ class SASequences:
         self._ensure_selector(gcmd, path)
         extruder_name = owner._extruder_names[path]
 
-        sv = owner.printer.lookup_object('save_variables', None)
-        saved_max = float(sv.allVariables.get('encoder_max_speed', 0)) if sv else 0
-        speed = saved_max if saved_max > 0 else 75.0
+        speed = owner.blast_speed()
 
         # ---- the start ----------------------------------------------------
         # Only a tip already AT the extruder needs moving first. One that is
@@ -2982,10 +2978,7 @@ class SASequences:
             # grinds for the whole budget. So pieces of WATCHED_BLAST_PIECE,
             # each stopping on the sensor, with the encoder checked between
             # them. The creep below stays as the fallback.
-            sv = owner.printer.lookup_object('save_variables', None)
-            saved_max = (float(sv.allVariables.get('encoder_max_speed', 0))
-                         if sv else 0)
-            blast_speed = saved_max if saved_max > 0 else 75.0
+            blast_speed = owner.blast_speed()
             res = None
             try:
                 gcmd.respond_info(
@@ -3204,9 +3197,7 @@ class SASequences:
         stopped on the sensor. Never past it: the sensor is an endstop here."""
         owner  = self.owner
         motion = owner.motion
-        sv = owner.printer.lookup_object('save_variables', None)
-        saved_max = float(sv.allVariables.get('encoder_max_speed', 0)) if sv else 0
-        speed  = saved_max if saved_max > 0 else 75.0
+        speed  = owner.blast_speed()
         bowden = owner._bowden_lengths[path]
         cap    = bowden * 1.10
         gcmd.respond_info(
@@ -3303,11 +3294,9 @@ class SASequences:
         # The entry sensor is on the roll side of the drive gears so the
         # filament exits the gears before the entry sensor ever clears —
         # we park here and let the user physically remove the filament.
-        sv          = owner.printer.lookup_object('save_variables', None)
-        saved_max   = float(sv.allVariables.get('encoder_max_speed', 0)) if sv else 0
         # Same reasoning as the load blast: the saved figure is already
         # the safe one, so it is used as given.
-        blast_spd   = saved_max if saved_max > 0 else owner.feed_speed
+        blast_spd   = owner.blast_speed()
         bowden      = owner._bowden_lengths[path]
         blast_dist  = bowden * 0.95
         gcmd.respond_info(

@@ -692,9 +692,28 @@ class SACalibration:
                   "different spans all left at 50.0.",
                   "Measure it again after any toolhead change — a different "
                   "hotend or extruder moves every one of these."]},
+
+        {'title': "Full speed", 'status': 'high_speed',
+         'hint': "Load and unload every path once at this slow speed and "
+                 "watch each one work. When they all have, turn on full "
+                 "speed -- that finishes the guide. The same switch is in "
+                 "Settings, for troubleshooting later.",
+         'buttons': [("FULL SPEED ON", "SA_HIGH_SPEED ENABLE=1"),
+                     ("SLOW", "SA_HIGH_SPEED ENABLE=0")],
+         'grid': None,
+         'expect': ["Slow, every blast and unload blast runs at feed_speed, "
+                    "so a first load is the whole sequence at a pace you can "
+                    "follow. Nothing else about it changes.",
+                    "Full speed, they run at the encoder's measured top "
+                    "speed (step 9), which is what makes a load take seconds "
+                    "rather than most of a minute."],
+         'warn': ["Turn it back to slow before chasing a load fault: the same "
+                  "sequence, slow enough to see where it goes wrong.",
+                  "Never measured the encoder's speed? Full speed then means "
+                  "75mm/s, a guess -- run step 9 first."]},
     ]
 
-    _STEP_TOTAL = 12
+    _STEP_TOTAL = 13
     _STEP_NAMES = {
         1: "Motor direction",
         2: "Endstop test",
@@ -708,6 +727,7 @@ class SACalibration:
         10: "Toolhead sensors",
         11: "Bowden length",
         12: "Toolhead geometry",
+        13: "Full speed",
     }
 
     # Longest prefix first: SA_CALIBRATE_ENCODER_SPEED would otherwise match
@@ -725,6 +745,7 @@ class SACalibration:
         ("SA_TEST_TOOLHEAD_SENSORS",   10),
         ("SA_CALIBRATE_BOWDEN",        11),
         ("SA_CALIBRATE_TOOLHEAD",      12),
+        ("SA_HIGH_SPEED",              13),
     )
 
     # load_purge and unload_done are deliberately absent: they are load/unload
@@ -1279,6 +1300,11 @@ class SACalibration:
             if bool(st.get('endstop_ok')):
                 return ("Proved — both states seen", 'ok')
             return ("Not tested", 'warn')
+        if key == 'high_speed':
+            spd = float(st.get('blast_speed') or 0.0)
+            if st.get('high_speed_moves'):
+                return ("Full speed — blasts at %.0fmm/s" % spd, 'ok')
+            return ("Slow — blasts at %.0fmm/s (feed_speed)" % spd, 'warn')
         if key == 'enc_speed':
             mx = float(st.get('encoder_max_speed') or 0.0)
             if mx <= 0:
@@ -1307,6 +1333,7 @@ class SACalibration:
                tuple(st.get('toolhead_sensor_ok') or ()),
                bool(st.get('endstop_ok')),
                st.get('drive_rotation_distance'), st.get('encoder_max_speed'),
+               bool(st.get('high_speed_moves')), st.get('blast_speed'),
                st.get('servo_engaged_angle'), st.get('servo_disengaged_angle'),
                st.get('drive_dir_invert'), st.get('selector_dir_invert'),
                bool(self.owner._selector_homed),

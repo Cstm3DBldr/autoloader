@@ -713,6 +713,19 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* a fresh install loads slowly, the last guide page turns
       on full speed, and Settings can turn it back off.
 
+      **BUILT 2026-12-03 on branch `emulator`, not on the machine.**
+      - What it is:
+        - `SA_HIGH_SPEED [ENABLE=0|1]` and `sa_high_speed_moves` in
+          variables.cfg, absent meaning OFF;
+        - one `blast_speed()` replaces the five places that read
+          `encoder_max_speed`;
+        - guide page 13 "Full speed", with the ON/SLOW buttons. It renders
+          on both screens, so in Mainsail the guide page IS the switch: the
+          plugin has no settings section;
+        - a LOAD SPEED toggle in the touchscreen's Settings.
+      - **On deploy, this printer needs `SA_HIGH_SPEED ENABLE=1` once**,
+        or its loads drop to feed_speed. It ships ON here, by the agreed
+        shape.
 - [ ] **Recover a failed load automatically, and retry -- three tries,
       slower each time.** Mike approved "one retry then stop" (2026-10-12),
       then 2026-10-14: "try 3 times but slow down progressivly on each retry

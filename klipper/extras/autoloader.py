@@ -2072,6 +2072,46 @@ class Autoloader:
         except Exception:
             return 0.0
 
+    def high_speed_moves(self):
+        """Whether the blasts may run at the encoder's measured ceiling.
+
+        Mike, 2026-10-12: "we should have a mode for testing for slow loads
+        and unloads for first time users to ensure everything works, but
+        otherwise we run full speed". Off until something turns it on -- the
+        guide's last page, or Settings -- so a fresh install's first loads
+        are the same sequence, only watchable. Stored in variables.cfg, a
+        user setting: never in a tracked file."""
+        try:
+            sv = self.printer.lookup_object('save_variables', None)
+            return bool(sv and sv.allVariables.get('sa_high_speed_moves'))
+        except Exception:
+            return False
+
+    def blast_speed(self):
+        """The one place a blast's speed is decided (mm/s).
+
+        High speed on: the encoder's measured ceiling (75 if never swept, as
+        before). Off: feed_speed, for every blast and unload blast alike."""
+        if not self.high_speed_moves():
+            return float(self.feed_speed)
+        mx = self._get_encoder_max_speed()
+        return mx if mx > 0 else 75.0
+
+    def _cmd_high_speed(self, gcmd):
+        on = gcmd.get_int('ENABLE', None, minval=0, maxval=1)
+        if on is None:
+            gcmd.respond_info(
+                "SA: High speed is %s — blasts run at %.0fmm/s."
+                % ("ON" if self.high_speed_moves() else "OFF",
+                   self.blast_speed()))
+            return
+        self._persist_variables({'sa_high_speed_moves': bool(on)})
+        gcmd.respond_info(
+            "SA: High speed %s — blasts now run at %.0fmm/s%s."
+            % ("ON" if on else "OFF", self.blast_speed(),
+               "" if on else " (feed_speed), so every load and unload can be "
+               "watched"))
+
     def _get_encoder_max_speed(self):
         """Return calibrated encoder_max_speed from save_variables, or 0 if not set."""
         try:
@@ -2204,6 +2244,10 @@ class Autoloader:
             ('SA_RESTORE_PROFILE',
              self._cmd_restore_profile,
              "Put back the filament profile a wipe removed. TOOL=N"),
+            ('SA_HIGH_SPEED',
+             self._cmd_high_speed,
+             "Blast at the encoder's measured top speed, or slow for a first "
+             "setup. [ENABLE=0|1]"),
             ('SA_SKIP_MATERIAL_CHECK',
              self._cmd_skip_material_check,
              "Start the next print without the material check, once"),
@@ -3063,6 +3107,8 @@ class Autoloader:
             'tip_form_cooling_len'    : self.tip_form_cooling_len,
             'tip_form_cooling_moves'  : self.tip_form_cooling_moves,
             'encoder_max_speed'       : self._get_encoder_max_speed(),
+            'high_speed_moves'        : self.high_speed_moves(),
+            'blast_speed'             : self.blast_speed(),
             'bowden_lengths'          : list(self._bowden_lengths),
             'sensor_to_toolhead'      : list(self._sensor_to_toolhead),
             'toolhead_to_nozzle'      : list(self._toolhead_to_nozzle),

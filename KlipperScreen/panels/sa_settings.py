@@ -213,6 +213,23 @@ class Panel(ScreenPanel):
             'mm/pulse currently in use.</span>')
         outer.pack_start(cv_hint, False, False, 0)
 
+        # ── Load speed (SA_HIGH_SPEED) ─────────────────────────────────────────
+        # The switch the guide's last page turns on. Here for troubleshooting:
+        # a load that misbehaves is easier to follow slowed down (Mike,
+        # 2026-10-12). The label is the state, so it is set from the printer
+        # in _queried, never assumed.
+        outer.pack_start(self._section("LOAD SPEED"), False, False, 0)
+        self._speed_btn = _sbs.make("Load speed …", "sa-btn")
+        self._speed_btn.connect("clicked", self._toggle_speed)
+        outer.pack_start(self._speed_btn, False, False, 0)
+        sp_hint = Gtk.Label(halign=Gtk.Align.START)
+        sp_hint.set_line_wrap(True)
+        sp_hint.set_markup(
+            '<span font_size="small" foreground="#9E9E9E">'
+            '  Slow runs every blast at feed_speed, to watch a load or chase '
+            "a fault. Full runs at the encoder's measured top speed.</span>")
+        outer.pack_start(sp_hint, False, False, 0)
+
         # ── Material profiles ─────────────────────────────────────────────────
         outer.pack_start(self._section("MATERIAL PROFILES"), False, False, 0)
 
@@ -575,6 +592,29 @@ class Panel(ScreenPanel):
         sa = status.get("autoloader", {}) or {}
         self._last_sa = sa
         self._populate_detail(sa)
+        self._show_speed(sa)
+
+    def _show_speed(self, sa):
+        btn = getattr(self, "_speed_btn", None)
+        if btn is None or "high_speed_moves" not in sa:
+            return
+        spd = float(sa.get("blast_speed") or 0.0)
+        if sa.get("high_speed_moves"):
+            btn.set_label("Full speed — %.0fmm/s  (tap for slow)" % spd)
+            _sbs.restyle(btn, "sa-btn")
+        else:
+            btn.set_label("Slow — %.0fmm/s  (tap for full speed)" % spd)
+            _sbs.restyle(btn, "sa-btn-warn")
+
+    def _toggle_speed(self, widget):
+        on = 0 if self._last_sa.get("high_speed_moves") else 1
+        _sasub.klippy_api(self._screen).gcode_script(
+            "SA_HIGH_SPEED ENABLE=%d" % on)
+        GLib.timeout_add(700, self._requery)
+
+    def _requery(self):
+        _sasub.query_objects(self._screen, {"autoloader": None}, self._queried)
+        return False
 
     def process_update(self, action, data):
         pass
