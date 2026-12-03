@@ -193,6 +193,176 @@ class FlowWatch:
 # Autoloader
 # ══════════════════════════════════════════════════════════════════════════════
 
+
+class MaterialCheck:
+    """At print start, the file's per-tool materials against what each path
+    holds -- before a line of the file runs, so nothing heats.
+
+    Mike, 2026-12-02: an ASA file was started with PLA on T0; "it should have
+    flagged that as filament wrong but didnt", and he emergency-stopped it.
+    TODO.md's done-when: that file, started with PLA on T0, stops before
+    heating and says ASA was asked for and PLA is loaded.
+
+    Where: SDCARD_PRINT_FILE is wrapped, which every way of starting a print
+    uses (Mainsail, KlipperScreen, Moonraker's queue). Checking there needs
+    no edit to anyone's PRINT_START, and a refusal leaves nothing heating.
+
+    What it reads: only the file's ends, never the whole file -- this
+    machine has a Timer too close history and a print can be 6MB. BambuStudio
+    writes `; filament: 1,2` (the slots used, 1-based) in its header and
+    `; filament_type = PLA;ASA;...` near the top of its config block;
+    PrusaSlicer and Orca write the type and `; filament used [mm] = a, b` at
+    the end. No list found means not checked, and it says so.
+
+    How strict: by family -- the leading letters, so PLA, PLA+ and PLA Matte
+    are one family and ASA and ABS are two. A used tool whose path holds
+    nothing is flagged too. `material_check`: stop (refuse the print), warn,
+    or off; SA_SKIP_MATERIAL_CHECK lets the next print through once.
+    """
+
+    HEAD = 512 * 1024
+    TAIL = 256 * 1024
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.skip_next = False
+        self._orig = None
+
+    def install(self):
+        gcode = self.owner.gcode
+        if self.owner.material_check == 'off' or self._orig is not None:
+            return
+        orig = gcode.register_command('SDCARD_PRINT_FILE', None)
+        if orig is None:
+            return
+        self._orig = orig
+
+        def wrapped(gcmd, orig=orig):
+            self.check(gcmd)
+            orig(gcmd)
+        gcode.register_command(
+            'SDCARD_PRINT_FILE', wrapped,
+            desc="Loads a SD file and starts the print. May include files in "
+                 "subdirectories. (Autoloader: checks the file's materials "
+                 "against the loaded paths first.)")
+
+    @staticmethod
+    def family(name):
+        m = re.match(r'[A-Z]+', (name or '').strip().upper())
+        return m.group(0) if m else ''
+
+    def _read_ends(self, path):
+        with open(path, 'rb') as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(0)
+            head = f.read(min(size, self.HEAD))
+            tail = b''
+            if size > self.HEAD:
+                f.seek(max(self.HEAD, size - self.TAIL))
+                tail = f.read()
+        return (head + b'\n' + tail).decode('utf-8', 'replace')
+
+    def parse(self, text):
+        """(types per slot, used slots 0-based or None)."""
+        types, used = None, None
+        m = re.search(r'^;\s*filament_type\s*=\s*(.+)$', text, re.M)
+        if m:
+            types = [t.strip().strip('"') for t in m.group(1).split(';')]
+        m = re.search(r'^;\s*filament:\s*([\d,\s]+)$', text, re.M)
+        if m:
+            used = sorted(set(int(x) - 1 for x in re.findall(r'\d+', m.group(1))
+                              if int(x) > 0))
+        else:
+            m = re.search(r'^;\s*filament used \[mm\]\s*=\s*(.+)$', text, re.M)
+            if m:
+                vals = []
+                for v in m.group(1).split(','):
+                    try:
+                        vals.append(float(v))
+                    except ValueError:
+                        vals.append(0.)
+                used = [i for i, v in enumerate(vals) if v > 0.]
+        if used is None:
+            m = re.search(r'^PRINT_START\b.*?\bTOOL=(\d+)', text, re.M)
+            if m:
+                used = [int(m.group(1))]
+        return types, used
+
+    def _path_for_tool(self, tool):
+        owner = self.owner
+        name = 'extruder' if tool == 0 else 'extruder%d' % tool
+        try:
+            t = owner.printer.lookup_object('tool T%d' % tool)
+            name = t.extruder_name if hasattr(t, 'extruder_name') else \
+                getattr(t, 'extruder', name) or name
+        except Exception:
+            pass
+        if isinstance(name, str) and name in owner._extruder_names:
+            return owner._extruder_names.index(name)
+        return tool if tool < owner.num_paths else None
+
+    def problems(self, types, used):
+        owner = self.owner
+        out = []
+        for t in used:
+            if t >= len(types):
+                continue
+            want = types[t]
+            p = self._path_for_tool(t)
+            if p is None:
+                continue
+            have = owner.path_materials[p] or ''
+            state = owner.path_states[p]
+            if state not in (owner.STATE_LOADED, owner.STATE_LOW):
+                out.append("T%d: the print asks for %s and path %d is not "
+                           "loaded (%s)" % (t, want, p, state))
+            elif not have:
+                out.append("T%d: the print asks for %s and path %d's "
+                           "material is not set" % (t, want, p))
+            elif self.family(want) != self.family(have):
+                out.append("T%d: the print asks for %s and %s is loaded"
+                           % (t, want, have))
+        return out
+
+    def check(self, gcmd):
+        owner = self.owner
+        if owner.material_check == 'off':
+            return
+        if self.skip_next:
+            self.skip_next = False
+            gcmd.respond_info("SA: Material check skipped for this print, "
+                              "as asked.")
+            return
+        try:
+            sd = owner.printer.lookup_object('virtual_sdcard')
+            fname = gcmd.get('FILENAME', '').strip()
+            if fname.startswith('/'):
+                fname = fname[1:]
+            path = os.path.join(sd.sdcard_dirname, fname)
+            types, used = self.parse(self._read_ends(path))
+        except Exception:
+            logging.exception("Autoloader: material check could not read "
+                              "the file -- the print goes ahead")
+            return
+        if not types or not used:
+            gcmd.respond_info("SA: This file has no per-tool material list, "
+                              "so its materials were not checked.")
+            return
+        bad = self.problems(types, used)
+        if not bad:
+            gcmd.respond_info(
+                "SA: Materials match: %s." % ", ".join(
+                    "T%d %s" % (t, types[t]) for t in used if t < len(types)))
+            return
+        msg = ("Material check: %s. Load the right filament, or to print "
+               "anyway run SA_SKIP_MATERIAL_CHECK and start it again."
+               % "; ".join(bad))
+        if owner.material_check == 'warn':
+            gcmd.respond_info("SA: WARNING — " + msg)
+            return
+        raise gcmd.error("SA: Print not started. " + msg)
+
 class Autoloader:
     # Hard floor for SA_FORM_TIP's min_extrude_temp override. Below roughly
     # this the extruder strips the filament rather than moving it.
@@ -361,6 +531,11 @@ class Autoloader:
                                                  minval=0., maxval=1.)
         self.flow_watch_pause  = config.getfloat('flow_watch_pause', 0.50,
                                                  minval=0., maxval=1.)
+        # Material check (MaterialCheck below): at print start, the file's
+        # per-tool materials against what each path holds.
+        self.material_check = config.getchoice(
+            'material_check', {'stop': 'stop', 'warn': 'warn', 'off': 'off'},
+            'stop')
         self.selector_max_travel     = config.getfloat('selector_max_travel',     200.0)
         self.selector_homing_speed   = config.getfloat('selector_homing_speed',    50.0)
         self.selector_homing_backoff = config.getfloat('selector_homing_backoff',   5.0)
@@ -618,6 +793,7 @@ class Autoloader:
 
         # ── Startup ───────────────────────────────────────────────────────────
         self._register_commands()
+        self.material_checker = MaterialCheck(self)
         self.printer.register_event_handler('klippy:ready', self._on_ready)
         logging.info("Autoloader: initialized — %d paths", self.num_paths)
 
@@ -626,6 +802,10 @@ class Autoloader:
     # ══════════════════════════════════════════════════════════════════════════
 
     def _on_ready(self):
+        try:
+            self.material_checker.install()
+        except Exception:
+            logging.exception("Autoloader: material check not installed")
         # Close any calibration dialog left over from before the restart.
         #
         # _cal_state is cleared on startup, so a prompt that survives is a
@@ -1455,6 +1635,12 @@ class Autoloader:
         logging.info("Autoloader: stashed profile on path %d (%s)",
                      path, self._profile_label(prof))
 
+    def _cmd_skip_material_check(self, gcmd):
+        self.material_checker.skip_next = True
+        gcmd.respond_info(
+            "SA: The next print starts without the material check. Only that "
+            "one; the check is back for the print after it.")
+
     def _cmd_restore_profile(self, gcmd):
         """SA_RESTORE_PROFILE TOOL=N — put back the profile a wipe removed.
 
@@ -2018,6 +2204,9 @@ class Autoloader:
             ('SA_RESTORE_PROFILE',
              self._cmd_restore_profile,
              "Put back the filament profile a wipe removed. TOOL=N"),
+            ('SA_SKIP_MATERIAL_CHECK',
+             self._cmd_skip_material_check,
+             "Start the next print without the material check, once"),
             ('SA_FORM_TIP',
              self._cmd_form_tip,
              "Run only the tip-forming sequence, for tuning. TOOL=N "

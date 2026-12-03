@@ -808,6 +808,88 @@ def sc_force_clear(m):
     return checks
 
 
+def bambu_file(name, types, used, body, temp=220):
+    """A gcode file with BambuStudio's header and config block, as the real
+    3dbenchy_ASA file has them (`; filament: 1` line 11, filament_type
+    line 227), then *body*."""
+    head = ["; HEADER_BLOCK_START", "; BambuStudio 02.09.02.62",
+            "; filament: %s" % ",".join(str(u + 1) for u in used),
+            "; HEADER_BLOCK_END", "", "; CONFIG_BLOCK_START"]
+    head += ["; padding_%d = 0" % i for i in range(200)]
+    head += ["; filament_type = %s" % ";".join(types),
+             "; nozzle_temperature = %s" % ",".join([str(temp)] * len(types)),
+             "; CONFIG_BLOCK_END", ""]
+    return write_gcode(name, head + body)
+
+
+def heating_body(temp):
+    return ["M140 S60", "M104 S%d" % temp, "G90", "M83", "T0",
+            "M109 S%d" % temp, "G1 X150 Y150 Z5 F6000"]
+
+
+def started(m):
+    st = m.query({"print_stats": ["state"], "extruder": ["target"],
+                  "heater_bed": ["target"]})
+    return (st.get("print_stats", {}).get("state"),
+            st.get("extruder", {}).get("target"),
+            st.get("heater_bed", {}).get("target"))
+
+
+def sc_material_check(m):
+    """The material check at print start (TODO 'No material check').
+
+    The done-when: an ASA file started with PLA on T0 stops before heating
+    and says ASA was asked for and PLA is loaded. Also: a PLA file starts;
+    SA_SKIP_MATERIAL_CHECK lets the ASA file through once; a file using a
+    tool whose path is empty is refused; a PrusaSlicer-style file, its
+    settings at the END past the 512KB head, is read from its tail."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    checks.append(chk("home", True, home(m)))
+    bambu_file("sim_asa.gcode", ["ASA"] * 6, [0], heating_body(260), 260)
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_asa.gcode", 60, expect="any")
+    ps, ext, bed = started(m)
+    checks.append(chk("ASA on PLA: refused, and says so",
+                      st == "error" and "asks for ASA and PLA is loaded" in said,
+                      (said.strip().splitlines() or [""])[-1][:220]))
+    checks.append(chk("ASA on PLA: nothing heats, no print",
+                      ps != "printing" and not ext and not bed,
+                      "print_stats %s, extruder %s, bed %s" % (ps, ext, bed)))
+    bambu_file("sim_pla.gcode", ["PLA", "PLA+", "PLA Matte"] + ["PLA"] * 3,
+               [0, 1, 2], heating_body(220) + ["M104 S0", "M140 S0"])
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_pla.gcode", 60, expect="any")
+    end = m.wait_print(("complete", "error", "cancelled"), 120)
+    checks.append(chk("PLA family on PLA: starts and completes",
+                      st == "ok" and end == "complete" and "Materials match" in said,
+                      "%s %s %s" % (st, end, [l for l in said.splitlines()
+                                              if "SA:" in l][:1])))
+    m.g("SA_SKIP_MATERIAL_CHECK")
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_asa.gcode", 60, expect="any")
+    end = m.wait_print(("complete", "error", "cancelled"), 120)
+    checks.append(chk("skip lets the ASA file through once",
+                      st == "ok" and end == "complete", "%s %s" % (st, end)))
+    m.g("M104 S0")
+    m.g("M140 S0")
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_asa.gcode", 60, expect="any")
+    checks.append(chk("...and only once", st == "error", "second start: %s" % st))
+    m.g("SA_SET_STATE TOOL=3 STATE=empty")
+    bambu_file("sim_t3.gcode", ["PLA"] * 6, [0, 3], heating_body(220))
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_t3.gcode", 60, expect="any")
+    checks.append(chk("a used tool with nothing loaded is refused",
+                      st == "error" and "T3: the print asks for PLA and path 3 "
+                      "is not loaded" in said,
+                      (said.strip().splitlines() or [""])[-1][:200]))
+    pad = ["; pad %06d %s" % (i, "x" * 60) for i in range(9000)]   # ~640KB
+    write_gcode("sim_prusa.gcode", heating_body(240) + pad + [
+        "; filament used [mm] = 120.5, 0.0", "; filament_type = PETG;PLA"])
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_prusa.gcode", 60, expect="any")
+    checks.append(chk("settings at the end of a big file are read",
+                      st == "error" and "asks for PETG and PLA is loaded" in said,
+                      (said.strip().splitlines() or [""])[-1][:200]))
+    return checks
+
+
 def mutate_cfg(rel, old, new):
     """A config edit for a negative control: the check must catch it."""
     def fn(cfgdir):
@@ -849,6 +931,8 @@ SCENARIOS = {
                    "      G0 Z{z_in} F1500  ; back to the arrival height before "
                    "leaving the brush\n", "")),
         [("candidate", None, "pass")]),
+    "material_check": (sc_material_check, [("candidate", None, "pass"),
+                                           ("baseline", "origin/printer-dev", "bug")]),
     "force_clear": (sc_force_clear, [("candidate", None, "pass")]),
     "load_retry": (sc_load_retry, [("candidate", None, "pass")]),
     "load_retry_gives_up": (sc_load_retry_gives_up, [("candidate", None, "pass")]),

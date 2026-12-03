@@ -477,6 +477,7 @@ All parameters are set in the `[autoloader]` section of `hardware.cfg`.
 | `stepper_timeout` | `120` | Seconds before idle steppers auto-disable |
 | `runout_timeout` | `10` | Seconds the entry sensor must read clear before a loaded path is declared empty and its filament profile wiped |
 | `material_select_timeout` | `60` | Seconds a filament profile may sit on an empty path before it is wiped (`0` disables) |
+| `material_check` | `stop` | When a print starts, each tool the file uses against what its path holds (PLA, PLA+ and PLA Matte match; ASA and ABS do not). `stop` refuses the print before anything heats and says why; `SA_SKIP_MATERIAL_CHECK` lets the next one through. `warn` or `off` |
 | `flow_watch_window` | `50` | During a print, mm of commanded extrusion per flow judgement: the mounted tool's encoder against its extruder |
 | `flow_watch_warn` | `0.80` | Fraction of the commanded feed the encoder must see, or a warning (`flow_alert` in the status) |
 | `flow_watch_pause` | `0.50` | Below this two windows running, the print pauses, saying whether the roll ran out (entry sensor clear) or the tool is not feeding (grip, clog, spool drag). `0` never pauses |
