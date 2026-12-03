@@ -216,6 +216,50 @@ In short:
 
 Nothing on the Voron was changed by that work.
 
+## The emulator, and what it proved — 2026-12-03 overnight
+
+Mike: "start building and testing every thing in the test enviroment". All
+of it is on branch **`emulator`**. None of it is on printer-dev or the
+machine yet.
+
+**The harness.** Stage `sim` of `tests/update_compat`:
+- `bash tests/update_compat/run.sh --no-pull sim[:name,...]`.
+- It runs the Voron's current software and its own config, pulled
+  read-only.
+- `lib/sa_filament_sim.py` models a strand per path, so the sensors and
+  encoders follow real drive, selector, servo and extruder moves. It also
+  models:
+  - speed-dependent slip (`FLOW_LIMIT`), grip, jams, a finite spool, and a
+    loose piece in the toolhead;
+  - the docked probes, and the brush pressing Tap.
+- Every toolhead move is recorded.
+- `lib/sim.py` holds the scenarios. A fix is proven as a difference: a tree
+  from before it reproduces the fault, and deliberately broken copies prove
+  each check can fail.
+- Stage `ks` now walks the whole calibration guide on the touchscreen.
+
+**Proven there (20+ scenarios, all OK on the final run):**
+- **Printer-side edits already made:** the pickup wipe.
+- **Already on printer-dev:** 85abd99, the paused-load remount. The tree
+  before it reproduces all four faults seen on the machine.
+- **New, emulator-proven:**
+  - `SA_CLEAN_NOZZLE` reaches the brush (`variable_z`);
+  - a paused print gets all its heaters back, and its tool hot;
+  - the wiggle no longer reports a false jam;
+  - the flow watch;
+  - the material check at print start;
+  - the high-speed switch, with guide page 13;
+  - `SA_PURGE_TAIL` and the run-out recovery chain.
+- **Existing code, now exercised:** load retries, give-up, park refusal,
+  force-clear, and the runout stage-1 `low` branch.
+
+**To deploy** (Mike's go): merge `emulator` into printer-dev, pull on the
+printer, then do these once:
+- add `[gcode_macro SA_CLEAN_NOZZLE]` / `variable_z: 10` to user.cfg;
+- run `SA_HIGH_SPEED ENABLE=1`;
+- restart Klipper.
+Then the machine checks in TODO.md.
+
 ## Where things stand — 2026-10-11
 
 **`printer-dev` is well ahead of `dev` and `main`** — everything from
