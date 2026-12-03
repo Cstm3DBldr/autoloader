@@ -209,11 +209,27 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - T1 and T3 extrude normally, so their boundaries are not a flow
         problem. Offset, or the start-of-use state of the nozzle.
       - The first pass reads ~0.95 on every tool: slack in the Bowden taken up.
-      - Next: Mike checks T5's Galileo tension screw against T0 and the
-        filament's bite marks. Then rerun T5 at 240C. A restriction improves
-        with heat; a grip problem does not.
+      - **The encoder is not the limit.** Mike: the blast reads correctly at
+        160mm/s, but there the feed motor pushes right at the encoder. When
+        printing, the extruder PULLS ~1.4m of path: spool, entry, gear
+        area, encoder wheel, tube. Mike says T5's tension has plenty of
+        grip. So the suspect is drag somewhere upstream on top of the
+        nozzle's back-pressure.
+      - T5's config matches T0's line for line (current, rotation_distance,
+        microsteps, sensor), and its Bowden is the shortest (1359mm). So the
+        cause is physical.
+      - **Next, split it (Mike: motion tests tomorrow):**
+        1. Spool turns freely? Pull ~150mm of slack off T5's spool, then
+           rerun `flow_test.py 5 220 50:2 50:4 40:6`. Fast near 0.98 means
+           the spool side.
+        2. Still low: rerun at 240C. Better with heat means a partial clog.
+           No better means drag between the entry and the extruder. Look at
+           encoder 5's wheel next.
 
-      **Pickup wipe installed 2026-12-03, not yet loaded or seen.**
+      **Pickup wipe installed AND loaded 2026-12-03 (Klipper RESTART 01:30,
+      ready, `_WIPE_NOZZLE` x/y/z read back). Not yet run.** Test it with
+      hot T changes before a print: no crash_gcode, and the nozzle reaches
+      the bristles.
       `Toolchanger/toolchanger.cfg` pickup_gcode wipes at the brush when the
       picked-up nozzle is at or above min_extrude_temp. The brush location
       moved into `_WIPE_NOZZLE`'s variables (x 80, y 350, z 10), and
@@ -230,7 +246,27 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - ~~an encoder flow test on T5 against commanded settles slip or clog;~~
         slip is settled (above); grip vs restriction is not yet;
       - a tools_calibrate run confirms or replaces T1 and T3's offsets;
-      - a pickup clean exists, if Mike wants one.
+      - the pickup wipe runs in a real print without a crash stop.
+
+- [ ] **Watch flow during a print with the encoders (Mike, 2026-12-03:
+      "we should be able to track run out and filament clogs based on these
+      findings").** Not built.
+      - **The numbers make it feasible.** A healthy tool's encoder sees 0.94
+        to 1.01 of the extruder's commanded length. T5's failure read 0.24.
+        Compare each mounted tool's encoder with its extruder's forward
+        travel over a window of ~50mm. Warn under ~0.8; pause when it stays
+        low. That would have caught T5 within its first minute.
+      - **Read together with the entry sensor:**
+        - encoder quiet and entry clear: the roll ended (the tail);
+        - encoder short or quiet and entry still sees filament: a clog,
+          a jam, slip or a break.
+        `docs/RUNOUT_MIDPRINT.md` already designs the runout half; the
+        clog half is new.
+      - **Unknown, so measure it first:** whether a 1-2mm retraction even
+        reaches an encoder 1.4m up the tube, or is absorbed as tube slack.
+        The encoder cannot sense direction. If retractions do arrive, each
+        one counts twice. Log encoder against extruder position through one
+        real print before choosing the window and threshold.
 
 - [ ] **The sequences never know a print is running.** `sa_sequences.py`'s
       `_is_printing()` reads `PRINT_START`'s `printing` variable, and this

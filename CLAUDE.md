@@ -103,6 +103,19 @@ knows what manual hooks to reapply.
   an unknown command. The pre-edit file
   is preserved on the printer as `toolchanger.cfg.2026-05-05-215614.bkp`.
 
+- **Pickup wipe, 2026-12-03** (Mike: "include a nozzle cleaning when it
+  picks up a new tool head"). Backups `*.2026-12-03-010356.bkp`.
+  - `Toolchanger/toolchanger.cfg` pickup_gcode now wipes at the brush
+    whenever the nozzle it picked up is at or above min_extrude_temp. That
+    replaced the commented `#_WIPE_NOZZLE`, which would have swept X along
+    the row of docks.
+  - Crash detection is off while it brushes.
+  - It climbs back to the print's height before it leaves the brush.
+  - `macros.cfg`: the brush location is `_WIPE_NOZZLE`'s `variable_x/y/z`
+    (80, 350, 10), and `_CLEAN_NOZZLE` reads them. The autoloader's own
+    `SA_CLEAN_NOZZLE` does NOT. It still wipes at the current Z, which is
+    load_park_z (50), above the brush (TODO.md).
+
 - **The 2026-12-02 software update** (Mike: "merge and update all files
   needed"). Each edited file has a `<file>.2026-12-02-HHMMSS.bkp` beside it.
   Everything is in `docs/UPDATE_TEST.md`, under "On the printer".
