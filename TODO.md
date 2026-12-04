@@ -57,6 +57,46 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       *Done when:* the next print needs no baby-step, and the two-color print
       says whether the bulge is a tool's `gcode_z_offset`.
 
+      **2026-12-04 Mouse Ear, first layer by T0 at -1.225:** "still a little
+      smooshed to the plate", with elephant's foot (Mike). That means the
+      nozzle is still a bit low, so -1.225 is closer but not there. Next
+      print: baby-step T0 up during the first layer until it looks right
+      (likely +0.025 to +0.05), then Save. The Save now writes T0's Tap
+      `z_offset`. T0 is the Z reference every other tool's offset sits on,
+      so settle it before the full calibration below.
+
+- [ ] **A complete tool offset calibration, Z and X/Y, every tool. Not
+      started.** Mike, 2026-12-04, after the 3-tool Mouse Ear: "i think we
+      still have z off set issue for the tools, we should do a complete tool
+      z offset and x/y calibration. not right now but log it".
+      What is there to do it with (printer config, not this repo):
+      - `Toolchanger/calibrate-offsets.cfg`: `[tools_calibrate]` on
+        `^PF2` (5 samples, median, 0.05 tolerance), and the macros
+        `CALIBRATE_TOOL_OFFSETS`, `CALIBRATE_NOZZLE_PROBE_OFFSET` and
+        `CALIBRATE_MOVE_OVER_PROBE`. Its `probe:` / `trigger_to_bottom_z`
+        lines are commented out.
+      - The live offsets are in printer.cfg's SAVE_CONFIG block (T1
+        X0.575 Y-1.481 Z0.365, T2 X0.906 Y-0.763 Z0.4175, ...). Each
+        `Tool-Heads/TN.cfg` keeps older values commented beside them. T0 is
+        the reference at 0/0/0, and its Z is its Tap `z_offset` (-1.225).
+      - Related, not settled: the T1/T3 gap-then-bulge (the Mouse Ear item
+        below) and the bulge when a color returns (the item above).
+      - **What the 2026-12-04 Mouse Ear showed (T5, T0, T1, T0; Mike: "the
+        best sample yet"):**
+        - T0 and T5 almost perfect.
+        - X/Y between T0 and T1 is off.
+        - T0 -> T1: no mushroom.
+        - T1 -> T0: T0 mushrooms onto the top of T1.
+        That is what a T1 `gcode_z_offset` that is too large gives. T1 lays
+        its layers a little high, so its top ends up above where the gcode
+        thinks it is, and T0 comes back at the gcode height, into it. The
+        T5 -> T0 boundary was fine, so it is T1's offset, not T0's return.
+        The calibration should settle it. Do not adjust T1's offset by hand
+        first.
+      *Done when:* every tool has been calibrated in one session and the
+      values saved, then a multi-tool print shows each tool's first layer and
+      its boundaries without a baby-step.
+
 - [ ] **UPDATED on the printer 2026-12-02. Motion tests DONE the same
       evening; only the paused-load fix (85abd99) still wants its print.**
       Versions now:
@@ -91,6 +131,12 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - a load on the paused tool keeps it mounted, at the print's
         temperature;
       - a load on another path remounts the paused tool.
+
+      **Attempt 2026-12-04, did not run.** The watcher
+      (`scratchpad test4_pause_load.py`) was armed at 01:19:03, during the
+      Mouse Ear's last change (T1 -> T0 at 01:18:54). T0 printed to the end,
+      so there was no second tool left to pause on. Next time, start the
+      watcher BEFORE the print starts. It waits 40 minutes for one.
 
       Before the update:
       Klipper v0.13.0-411 (426 behind), Moonraker v0.9.3-128 (66),
@@ -277,6 +323,11 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         Each change took 19s in all.
       - Not yet seen by eye: whether the strokes reach the bristles and the
         nozzle sits on the pad.
+      **First real print, 2026-12-04 Mouse Ear (T5, T0, T1, T0):** both T0
+      pickups were hot (T0 sat at 220 in its dock). Each took 12-13s from
+      "Picking up" to "Selected", and the print completed with no crash stop.
+      Mike called it the best sample yet. T1 was picked up at 80C and heated
+      for ~35s during the pickup. Whether its wipe ran is not in the console.
       What the machine still has to show: the strokes reach the bristles,
       the nozzle sits on the pad, and neither trips Tap. Cost: the pad trip
       is ~174mm at F5000, about 2s per hot pickup (estimated from the macro,
@@ -321,6 +372,24 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         toolhead wiggle reports what the encoder saw of a 5mm pull.
       - *Done when:* a real print shows healthy tools judged near 1 with no
         false warning, then one real slip or runout caught.
+      - **First real print, 2026-12-04 (Mouse Ear, PLA 220C, 871s):** T5
+        01:11-01:13, T0, T1 01:16-01:18, T0 to the end.
+        - No pause. Last window per tool: T0 1.027, T1 1.002, T5 0.897. T5
+          printed clean after its slack was pulled (Mike: "t5 did fine").
+        - **One warning, T1's first window after pickup:** "saw 80% of the
+          52mm its extruder fed", at 01:16:56, 20s after T1 was selected.
+          Just under `flow_watch_warn` 0.80. Its later windows were fine,
+          ending at 1.002. Likely the first window counts filament that
+          does not reach the encoder: priming back what a retraction pulled
+          (the encoder never saw that retraction), or the nozzle filling.
+          T1 was at 80C when picked up and heated for ~35s during the
+          pickup.
+          Not proven. A fix to try: start judging only after the first
+          window on a new tool, or count only E past the highest E reached
+          on that path.
+        - **Only the last ratio per tool survives** (`flow_ratio` in the
+          status). A klippy.log line per judged window would let a print
+          be read back afterwards. Add it before the next real print.
       - **The numbers make it feasible.** A healthy tool's encoder sees 0.94
         to 1.01 of the extruder's commanded length. T5's failure read 0.24.
         Compare each mounted tool's encoder with its extruder's forward

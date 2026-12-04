@@ -85,6 +85,13 @@ knows what manual hooks to reapply.
   autoloader's -- a fresh install on a printer sliced in Bambu Studio wants
   the same two lines.
 
+  **`[gcode_arcs]` in the same file, after M633**, 2026-12-04. Bambu Studio
+  ends every print with a spiral lift, `G17` then `G3 Z.. I.. J0 P1`. Klipper
+  answered "Unknown command" to both and skipped the lift. The text is in
+  `tests/update_compat/lib/printer_edits.py`. Pre-edit file:
+  `macros.cfg.2026-12-04-012519.bkp`. Restarted 01:25, and `G17` is now
+  accepted. The lift itself has not yet been seen at the end of a print.
+
   **`CANCEL_PRINT` in the same file**, 2026-12-03 (Mike: "fix the macro and
   add cancel"). Its retract (`G1 E-1.0`) refused a cold nozzle with "Extrude
   below minimum temp". That stopped the macro before `CANCEL_PRINT_BASE`, so

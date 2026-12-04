@@ -83,10 +83,32 @@ CANCEL_NEW = """\
     {% endif %}
 """
 
+ARCS_MARKER = "[gcode_arcs]"
+
+ARCS_OLD = """\
+[gcode_macro M633]
+description: Bambu Studio nozzle-change command; does nothing on this printer.
+gcode:
+"""
+
+ARCS_NEW = ARCS_OLD + """
+# Bambu Studio ends a print with a spiral lift, "G17" then
+# "G3 Z.. I.. J0 P1": one full circle of radius ~1.2mm while Z rises.
+# Without this section Klipper answered "Unknown command" to both and
+# skipped the lift (Mouse Ear print, 2026-12-04 01:21). gcode_arcs knows
+# G17 and G2/G3, draws a full circle when the target is the start point,
+# and ignores P. Arcs go through gcode_move, so tool offsets apply.
+[gcode_arcs]
+resolution: 1.0
+"""
+
 EDITS = [
     # CANCEL_PRINT from a material-check pause stopped on "Extrude below
     # minimum temp" and the print stayed paused (emulator, 2026-12-03).
     ("macros.cfg", CANCEL_MARKER, CANCEL_OLD, CANCEL_NEW),
+    # Bambu Studio's end-of-print spiral lift (G17 + G3) was refused and
+    # skipped (machine, 2026-12-04).
+    ("macros.cfg", ARCS_MARKER, ARCS_OLD, ARCS_NEW),
 ]
 
 
