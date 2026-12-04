@@ -93,6 +93,49 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         T5 -> T0 boundary was fine, so it is T1's offset, not T0's return.
         The calibration should settle it. Do not adjust T1's offset by hand
         first.
+      - **Review of the existing calibration, 2026-12-04 (read, not run):**
+        a single command already exists, `CALIBRATE_TOOL_OFFSETS`. It homes,
+        runs QGL, finds the sensor with T0, then measures T1-T5 and runs
+        SAVE_CONFIG. The measuring code is sound: klipper-toolchanger's
+        `tools_calibrate.py` takes 5 samples per axis, uses the median and
+        has a 0.05mm tolerance. The macro around it has problems:
+        1. **It probes a cooling nozzle, not one held at 150C.** Its
+           `M109 S150` is undone by `_CLEAN_NOZZLE`, which turns the heater
+           off and waits on the pad until the nozzle is under 120. Each tool
+           is probed while it cools, starting at a different temperature.
+        2. **Nothing checks for drift:** the sensor is located once, with T0,
+           at the start. Measuring T0 again at the end would show whether
+           the frame, the bed or the sensor moved during the run. The bed
+           temperature is not set, so a run after a print measures a
+           cooling bed.
+        3. **One bad sample aborts the run and leaves half of it applied.**
+           There are no retries (`samples_tolerance_retries` is 0). Tools
+           already measured have their new offsets applied live and staged,
+           but the closing SAVE_CONFIG never runs. A later Save (Mainsail's
+           Z-offset Save is one) would then write them.
+        4. **It saves blindly.** There is no old -> new table and no sanity
+           limit, and the SAVE_CONFIG restart comes straight after.
+        5. **Each tool is measured on one pickup only,** so how well a tool
+           reseats is never measured. The old values left commented in each
+           `TN.cfg` vary most for T1: X 0.48 to -0.08, Y -0.92 to -1.55
+           (dates unknown, possibly before a rebuild). T1 is also the tool
+           whose X/Y Mike sees as off.
+        6. **T0's own Z, the first layer, is outside it.**
+           `CALIBRATE_NOZZLE_PROBE_OFFSET` could cover it, but its `probe:`
+           and `trigger_to_bottom_z` are commented out. The baby-step and
+           Save stay the way to set it.
+        **Proposed:** rewrite `CALIBRATE_TOOL_OFFSETS` in place, through
+        `printer_edits.py` like CANCEL_PRINT:
+        - hold each nozzle at 150 through cleaning and probing;
+        - set the bed temperature (BED=, default the print's 60);
+        - measure T0 again at the end and report the drift;
+        - add `samples_tolerance_retries: 3`;
+        - stage nothing until every tool has passed;
+        - print an old -> new table, and save only when the drift is small
+          and no tool moved more than a limit;
+        - `REPEAT=2` picks each tool up twice and reports the spread.
+        About 20 minutes for six tools, double with REPEAT=2. Waiting on
+        Mike's go; "not right now" still stands for running it.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.
@@ -328,6 +371,8 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       "Picking up" to "Selected", and the print completed with no crash stop.
       Mike called it the best sample yet. T1 was picked up at 80C and heated
       for ~35s during the pickup. Whether its wipe ran is not in the console.
+      **CONFIRMED by eye on that print (Mike): "nozzle cleaning worked well no
+      stringing".** All three done-when parts are now met for the wipe.
       What the machine still has to show: the strokes reach the bristles,
       the nozzle sits on the pad, and neither trips Tap. Cost: the pad trip
       is ~174mm at F5000, about 2s per hot pickup (estimated from the macro,
