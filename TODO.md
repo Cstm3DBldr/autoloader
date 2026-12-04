@@ -225,6 +225,22 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         2. Still low: rerun at 240C. Better with heat means a partial clog.
            No better means drag between the entry and the extruder. Look at
            encoder 5's wheel next.
+      - **SETTLED 2026-12-03 22:58: the spool side.** T5's roll is nearly
+        empty and light. Mike: "maybe it was skipping on the rollers in the
+        dryer and jambed". He pulled the slack off, and the same test at
+        220C then read:
+
+        | pass | 4.8 mm3/s | 9.6 | 14.4 | 14.4 again |
+        |---|---|---|---|---|
+        | before | 0.940 | 0.882 | 0.240 | -- |
+        | after | 0.997 | 0.978 | 0.959 | 1.007 |
+
+        - That is in line with T0-T4. Heater power now rises with flow,
+          +0.034 to +0.090 over idle: it is melting what it is told to.
+        - No clog, so the 240C step was not needed.
+        - A nearly empty roll on dryer rollers can stall again. The flow
+          watch is what catches it in a print: two windows below 0.50
+          pause with "T5 is not feeding".
 
       **Pickup wipe installed 2026-12-03. Not yet run.** Test it with hot T
       changes before a print: no crash_gcode, and the nozzle is brushed.
