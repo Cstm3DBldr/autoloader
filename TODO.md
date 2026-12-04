@@ -251,6 +251,16 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
       - Nothing travels through the printed part.
       - Four broken copies (the Z10 descent; brushing at 554 without the
         drop; no pad; crash detection on) are each caught.
+      **Machine test 2, 2026-12-03 22:52.** Homed, parked at X175 Y150 Z30,
+      T0 and T1 at 200C, then `T1` and `T0`. The mounted tool after G28 was
+      T4, so the first change dropped T4. Live position sampled at 5Hz:
+      - Both pickups: up to 554.8 at the dock, wiped at the brush (Y350,
+        X42-80) at exactly Z540, then on the pad from 540 down to 30. Each
+        ended back at X175 Y150 Z30.
+      - No error and no crash: the toolchanger read `ready` after each.
+        Each change took 19s in all.
+      - Not yet seen by eye: whether the strokes reach the bristles and the
+        nozzle sits on the pad.
       What the machine still has to show: the strokes reach the bristles,
       the nozzle sits on the pad, and neither trips Tap. Cost: the pad trip
       is ~174mm at F5000, about 2s per hot pickup (estimated from the macro,
