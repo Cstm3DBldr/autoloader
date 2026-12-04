@@ -82,6 +82,22 @@ FIL = 2.405      # mm2, 1.75mm filament
 
 
 # ── trees ────────────────────────────────────────────────────────────────────
+def patched_tree(base, patches, tag):
+    """A copy of tree *base* with (file, old, new) text replacements: the
+    negative control for a fix in Python, which mutate_cfg cannot reach."""
+    name = "patched-" + tag
+    d = os.path.join(WORK, "autoloader-" + name)
+    shutil.rmtree(d, ignore_errors=True)
+    shutil.copytree(os.path.join(WORK, "autoloader-" + base), d, symlinks=True)
+    for rel, old, new in patches:
+        p = os.path.join(d, rel)
+        s = open(p).read()
+        if old not in s:
+            raise RuntimeError("negative control: %r not in %s" % (old, rel))
+        open(p, "w").write(s.replace(old, new, 1))
+    return name
+
+
 def tree_for(variant, ref):
     """'candidate' is the mounted working tree; anything else is a git ref of
     the autoloader, archived from the fetched origin clone."""
@@ -327,6 +343,54 @@ def ride_after(trace, visit):
 
 
 # ── scenarios ────────────────────────────────────────────────────────────────
+def dialogs(said):
+    """Every action:prompt dialog in console output, in order: title, texts
+    (KlipperScreen shows only the LAST), buttons as (label, gcode)."""
+    out, cur = [], None
+    for line in said.splitlines():
+        line = line.strip()
+        if line.startswith("// "):
+            line = line[3:]
+        if line.startswith("action:prompt_begin "):
+            cur = {"title": line[len("action:prompt_begin "):].strip(),
+                   "texts": [], "buttons": []}
+            out.append(cur)
+        elif cur is None:
+            continue
+        elif line.startswith("action:prompt_text "):
+            cur["texts"].append(line[len("action:prompt_text "):].strip())
+        elif line.startswith("action:prompt_button "):
+            parts = line[len("action:prompt_button "):].split("|")
+            cur["buttons"].append((parts[0].strip(),
+                                   parts[1].strip() if len(parts) > 1 else ""))
+    return out
+
+
+def last_dialog(said):
+    ds = dialogs(said)
+    return ds[-1] if ds else None
+
+
+def screen_line(d):
+    """What the touchscreen shows of a dialog: its last prompt_text."""
+    return d["texts"][-1] if d and d["texts"] else ""
+
+
+def moves_between(trace, start_mark, end_mark):
+    """Toolhead moves after the mark *start_mark* and before *end_mark*;
+    (reached end_mark, moves)."""
+    on, moves = False, []
+    for r in trace:
+        if r.get("kind") == "event" and r.get("name") == "mark":
+            if r.get("text") == start_mark:
+                on, moves = True, []
+            elif on and r.get("text") == end_mark:
+                return True, moves
+        elif on and r.get("kind") == "move":
+            moves.append(r)
+    return False, moves
+
+
 def chk(name, ok, detail):
     return {"check": name, "outcome": "PASS" if ok else "FAIL", "detail": detail}
 
@@ -717,6 +781,13 @@ def sc_flow_slip(m):
     checks.append(chk("the print pauses", st == "paused", "print_stats %s" % st))
     checks.append(chk("says T1 is not feeding", "T1 is not feeding" in said,
                       [l for l in said.splitlines() if "FLOW" in l or "PAUSED" in l][:3]))
+    d = last_dialog(said)
+    line = screen_line(d)
+    checks.append(chk("the reason is on screen, offering RESUME",
+                      d is not None and d["title"] == "Print paused: T1 is not feeding"
+                      and line.startswith("Check T1's extruder tension")
+                      and len(line) <= 160 and ("RESUME", "RESUME") in d["buttons"],
+                      d))
     checks.append(chk("T1's ratio reads the slip", r is not None and r < 0.5,
                       "flow_ratio %s" % al.get("flow_ratio")))
     checks.append(chk("path 1 still loaded (not a runout)",
@@ -741,6 +812,13 @@ def sc_flow_runout(m):
     checks.append(chk("says the roll ran out", "roll has run out" in said,
                       [l for l in said.splitlines() if "FLOW" in l or "PAUSED" in l
                        or "LOW" in l][:4]))
+    d = last_dialog(said)
+    line = screen_line(d)
+    checks.append(chk("the reason is on screen, offering PURGE TAIL",
+                      d is not None and d["title"] == "Print paused: T1's roll ran out"
+                      and line.startswith("Press PURGE TAIL") and len(line) <= 160
+                      and ("PURGE TAIL", "SA_PURGE_TAIL TOOL=1") in d["buttons"],
+                      d))
     checks.append(chk("path 1 flagged low", (al.get("path_states") or [None] * 2)[1]
                       == "low", "path_states %s" % al.get("path_states")))
     checks.append(chk("path 1 keeps its profile",
@@ -886,58 +964,122 @@ def started(m):
             st.get("heater_bed", {}).get("target"))
 
 
-def sc_material_check(m):
-    """The material check at print start (TODO 'No material check').
+RESUME_SAFE = "RESUME does not drive to where the unhomed printer stood"
 
-    The done-when: an ASA file started with PLA on T0 stops before heating
-    and says ASA was asked for and PLA is loaded. Also: a PLA file starts;
-    SA_SKIP_MATERIAL_CHECK lets the ASA file through once; a file using a
-    tool whose path is empty is refused; a PrusaSlicer-style file, its
-    settings at the END past the 512KB head, is read from its tail."""
+
+def check_body(temp):
+    """A file body that marks its first line, heats, and cools at the end."""
+    return ["SIM_MARK TEXT=file_start"] + heating_body(temp) + ["M104 S0", "M140 S0"]
+
+
+def start_paused(m, fname):
+    """Start *fname*; (command status, print_stats state, output)."""
+    st, said = m.g("SDCARD_PRINT_FILE FILENAME=%s" % fname, 60, expect="any")
+    return st, started(m)[0], said
+
+
+def resume_to_end(m, said=None):
+    """RESUME and wait for the print to end. *said*, a list, gets the output
+    from the RESUME on."""
+    m.g("RESUME", 120, expect="any")
+    end = m.wait_print(("complete", "error", "cancelled", "paused"), 300)
+    m.api.drain(1.5)        # the state monitor closes a dialog within 1s
+    if said is not None:
+        said.append("\n".join(m.api.output))
+    return end
+
+
+def sc_material_check(m):
+    """The material check at print start PAUSES; it never fails the print.
+
+    Mike, 2026-12-03: "a mismatch or empty channel should pause the print
+    with the error on screen, i don't want it to fail the print". Begun
+    unhomed, as after a restart. An ASA file on PLA must pause before its
+    first line, nothing heating, the reason on screen. Then the swap in the
+    pause -- unload T0 (which homes the printer), ASA, load -- and RESUME:
+    it must not drive to the 0,0,0 the unhomed printer was paused at, and
+    the print must finish. Also: matching families start and finish; RESUME
+    at once prints as it is; an empty used tool pauses and says to load it;
+    a big PrusaSlicer file is read from its tail."""
     checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
     if not m.ready():
         return checks
-    checks.append(chk("home", True, home(m)))
-    bambu_file("sim_asa.gcode", ["ASA"] * 6, [0], heating_body(260), 260)
-    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_asa.gcode", 60, expect="any")
-    ps, ext, bed = started(m)
-    checks.append(chk("ASA on PLA: refused, and says so",
-                      st == "error" and "asks for ASA and PLA is loaded" in said,
-                      (said.strip().splitlines() or [""])[-1][:220]))
-    checks.append(chk("ASA on PLA: nothing heats, no print",
-                      ps != "printing" and not ext and not bed,
-                      "print_stats %s, extruder %s, bed %s" % (ps, ext, bed)))
-    bambu_file("sim_pla.gcode", ["PLA", "PLA+", "PLA Matte"] + ["PLA"] * 3,
-               [0, 1, 2], heating_body(220) + ["M104 S0", "M140 S0"])
-    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_pla.gcode", 60, expect="any")
-    end = m.wait_print(("complete", "error", "cancelled"), 120)
-    checks.append(chk("PLA family on PLA: starts and completes",
+    m.g("SIM_TRACE ON=1")
+    bambu_file("sim_asa.gcode", ["ASA"] * 6, [0], check_body(260), 260)
+    st, ps, said = start_paused(m, "sim_asa.gcode")
+    _ps, ext, bed = started(m)
+    checks.append(chk("ASA on PLA: the print pauses, it does not fail",
+                      st == "ok" and ps == "paused",
+                      "command %s, print_stats %s; %s" % (
+                          st, ps, (said.strip().splitlines() or [""])[-1][:160])))
+    checks.append(chk("...before its first line: nothing heats",
+                      not ext and not bed, "extruder %s, bed %s" % (ext, bed)))
+    d = last_dialog(said)
+    line = screen_line(d)
+    checks.append(chk("...with the reason on screen",
+                      d is not None and any("asks for ASA and PLA is loaded" in t
+                                            for t in d["texts"])
+                      and line.startswith("Swap T0 to ASA, then RESUME"), d))
+    checks.append(chk("the touchscreen line stands alone, under 160 characters",
+                      0 < len(line) <= 160 and "RESUME" in line, line))
+    checks.append(chk("the dialog offers RESUME",
+                      d is not None and ("RESUME", "RESUME") in d["buttons"], d))
+    if ps != "paused":
+        return checks
+    # The swap, in the pause. SA_UNLOAD homes the printer first.
+    m.g("SA_UNLOAD TOOL=0", 900)
+    m.g("SA_SET_MATERIAL TOOL=0 MATERIAL=ASA BRAND=Sim COLOR_NAME=Black "
+        "COLOR_HEX=000000 LOAD_TEMP=260 UNLOAD_TEMP=250")
+    m.g("SA_RESPOND VALUE=load", 900)
+    m.g("SA_RESPOND VALUE=park", 600, expect="any")
+    m.g("SIM_MARK TEXT=resume")
+    after = []
+    end = resume_to_end(m, after)
+    checks.append(chk("after the swap, RESUME finishes the print",
+                      end == "complete", "print_stats %s" % end))
+    checks.append(chk("the dialog closes once the print is not paused",
+                      "action:prompt_end" in after[0],
+                      [l for l in after[0].splitlines() if "prompt" in l][:3]))
+    reached, moves = moves_between(m.trace(), "resume", "file_start")
+    low = [(r["x"], r["y"], r["zp"]) for r in moves if r["zp"] < 5.0]
+    checks.append(chk(RESUME_SAFE, reached and not low,
+                      "file reached %s; %d moves before line 1, low: %s"
+                      % (reached, len(moves), low[:4])))
+    bambu_file("sim_match.gcode", ["ASA", "PLA+", "PLA Matte"] + ["PLA"] * 3,
+               [0, 1, 2], check_body(250))
+    st, ps, said = start_paused(m, "sim_match.gcode")
+    end = m.wait_print(("complete", "error", "cancelled", "paused"), 120)
+    checks.append(chk("matching families: starts and completes",
                       st == "ok" and end == "complete" and "Materials match" in said,
                       "%s %s %s" % (st, end, [l for l in said.splitlines()
                                               if "SA:" in l][:1])))
-    m.g("SA_SKIP_MATERIAL_CHECK")
-    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_asa.gcode", 60, expect="any")
-    end = m.wait_print(("complete", "error", "cancelled"), 120)
-    checks.append(chk("skip lets the ASA file through once",
-                      st == "ok" and end == "complete", "%s %s" % (st, end)))
-    m.g("M104 S0")
-    m.g("M140 S0")
-    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_asa.gcode", 60, expect="any")
-    checks.append(chk("...and only once", st == "error", "second start: %s" % st))
+    bambu_file("sim_pla.gcode", ["PLA"] * 6, [0], check_body(220))
+    st, ps, said = start_paused(m, "sim_pla.gcode")
+    end = resume_to_end(m) if ps == "paused" else ps
+    checks.append(chk("PLA on ASA: RESUME at once prints it as it is",
+                      ps == "paused" and end == "complete",
+                      "paused: %s, then %s" % (ps, end)))
     m.g("SA_SET_STATE TOOL=3 STATE=empty")
-    bambu_file("sim_t3.gcode", ["PLA"] * 6, [0, 3], heating_body(220))
-    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_t3.gcode", 60, expect="any")
-    checks.append(chk("a used tool with nothing loaded is refused",
-                      st == "error" and "T3: the print asks for PLA and path 3 "
-                      "is not loaded" in said,
-                      (said.strip().splitlines() or [""])[-1][:200]))
+    bambu_file("sim_t3.gcode", ["ASA"] + ["PLA"] * 5, [0, 3], check_body(250))
+    st, ps, said = start_paused(m, "sim_t3.gcode")
+    d = last_dialog(said)
+    checks.append(chk("a used tool with nothing loaded pauses, saying to load it",
+                      ps == "paused" and d is not None
+                      and any("path 3 is not loaded" in t for t in d["texts"])
+                      and screen_line(d).startswith("Load PLA on T3"),
+                      "print_stats %s; %s" % (ps, d)))
+    if ps == "paused":
+        resume_to_end(m)
     pad = ["; pad %06d %s" % (i, "x" * 60) for i in range(9000)]   # ~640KB
-    write_gcode("sim_prusa.gcode", heating_body(240) + pad + [
+    write_gcode("sim_prusa.gcode", check_body(240) + pad + [
         "; filament used [mm] = 120.5, 0.0", "; filament_type = PETG;PLA"])
-    st, said = m.g("SDCARD_PRINT_FILE FILENAME=sim_prusa.gcode", 60, expect="any")
+    st, ps, said = start_paused(m, "sim_prusa.gcode")
     checks.append(chk("settings at the end of a big file are read",
-                      st == "error" and "asks for PETG and PLA is loaded" in said,
-                      (said.strip().splitlines() or [""])[-1][:200]))
+                      ps == "paused" and "asks for PETG and ASA is loaded" in said,
+                      "print_stats %s; %s" % (ps, [l for l in said.splitlines()
+                                                   if "PAUSED" in l][:1])))
+    if ps == "paused":
+        resume_to_end(m)
     return checks
 
 
@@ -1005,19 +1147,28 @@ def sc_runout_reload(m):
     checks.append(chk("home", True, home(m)))
     st, said, al = flow_print(m, ["SIM_FILAMENT TOOL=1 REMAINING=40"],
                               "sim_runout_reload.gcode")
-    checks.append(chk("pauses, pointing at SA_PURGE_TAIL", st == "paused" and
-                      "SA_PURGE_TAIL TOOL=1" in said,
-                      [l for l in said.splitlines() if "PAUSED" in l][:1]))
-    if st != "paused":
+    # Driven through the dialogs' own buttons, as the touchscreen would be:
+    # each press runs exactly the gcode that button carries.
+    buttons = dict((last_dialog(said) or {}).get("buttons", []))
+    checks.append(chk("pauses, with a PURGE TAIL button on screen",
+                      st == "paused" and buttons.get("PURGE TAIL") == "SA_PURGE_TAIL TOOL=1",
+                      buttons))
+    if st != "paused" or "PURGE TAIL" not in buttons:
         return checks
-    _s, said = m.g("SA_PURGE_TAIL TOOL=1", 1800)
+    _s, said = m.g(buttons["PURGE TAIL"], 1800)
     ext = m.query({"autoloader": ["extruder_filament"]}).get("autoloader", {})
     checks.append(chk("purge stops with the extruder sensor clear",
                       _s == "ok" and not (ext.get("extruder_filament") or [0, 1])[1],
                       [l for l in said.splitlines() if "SA:" in l][-1:]))
+    d = last_dialog(said)
+    buttons = dict((d or {}).get("buttons", []))
+    checks.append(chk("then a dialog with the next step, LOAD T1",
+                      buttons.get("LOAD T1") == "SA_LOAD TOOL=1"
+                      and screen_line(d).startswith("Put the new roll in T1"),
+                      d))
     m.g("SIM_FILAMENT TOOL=1 OLD_TO_REMNANT=1 STATE=gate")
     m.api.drain(3.0)
-    _s, said = m.g("SA_LOAD TOOL=1", 1800, expect="any")
+    _s, said = m.g(buttons.get("LOAD T1", "SA_LOAD TOOL=1"), 1800, expect="any")
     sim = m.query({"sa_filament_sim": ["paths"]}).get("sa_filament_sim", {})
     p1 = (sim.get("paths") or [{}] * 2)[1] or {}
     checks.append(chk("the load force-clears the old column with the new roll",
@@ -1068,8 +1219,22 @@ def negative(base_fn, must_fail, mutation):
     return fn
 
 
+def negative_code(base_fn, must_fail, patches):
+    """As negative(), for a fix in the Python: the candidate tree with
+    *patches* ((file, old, new) replacements) undoing it."""
+    fn = negative(base_fn, must_fail, None)
+    fn.tree_patch = patches
+    return fn
+
+
 WIPE_CALL = "      STOP_TOOL_PROBE_CRASH_DETECTION\n      _WIPE_NOZZLE\n"
 CLEAN_APPROACH = "    G0 X80 Y350 F5000   ; approach brush\n"
+
+# Trees from before a fix, by commit, so they stay put as printer-dev moves.
+# 8cec081: printer-dev before the emulator work was merged (2026-12-03).
+# b8fdaf4: printer-dev with it, the material check still refusing the print.
+PRE_EMULATOR = "8cec081"
+REFUSING_CHECK = "b8fdaf4"
 
 SCENARIOS = {
     # (variant, ref, expect): expect "pass", or "bug" for a tree from before
@@ -1077,7 +1242,7 @@ SCENARIOS = {
     "pause_load": (sc_pause_load, [("candidate", None, "pass"),
                                    ("baseline", "85abd99^", "bug")]),
     "clean_nozzle": (sc_clean_nozzle, [("candidate", None, "pass"),
-                                       ("baseline", "origin/printer-dev", "bug")]),
+                                       ("baseline", PRE_EMULATOR, "bug")]),
     # The fault withdrawn on 2026-12-03: the wipe dropping to a brush height.
     "clean_nozzle_neg_z_move": (negative(
         sc_clean_nozzle, "the wipe is at load_park_z, with no Z move",
@@ -1086,7 +1251,14 @@ SCENARIOS = {
         [("candidate", None, "pass")]),
     "high_speed": (sc_high_speed, [("candidate", None, "pass")]),
     "material_check": (sc_material_check, [("candidate", None, "pass"),
-                                           ("baseline", "origin/printer-dev", "bug")]),
+                                           ("baseline", REFUSING_CHECK, "bug")]),
+    # Without the resume fix: after a swap in a pause made before line 1,
+    # RESUME drives back to the 0,0,0 the unhomed printer was paused at.
+    "material_check_neg_resume": (negative_code(
+        sc_material_check, RESUME_SAFE,
+        [("klipper/extras/autoloader.py",
+          "            self._before_resume()\n", "")]),
+        [("candidate", None, "pass")]),
     "force_clear": (sc_force_clear, [("candidate", None, "pass")]),
     "load_retry": (sc_load_retry, [("candidate", None, "pass")]),
     "load_retry_gives_up": (sc_load_retry_gives_up, [("candidate", None, "pass")]),
@@ -1095,10 +1267,11 @@ SCENARIOS = {
     "runout_reload": (sc_runout_reload, [("candidate", None, "pass")]),
     "flow_healthy": (sc_flow_healthy, [("candidate", None, "pass")]),
     "flow_slip": (sc_flow_slip, [("candidate", None, "pass"),
-                                 ("baseline", "origin/printer-dev", "bug")]),
-    "flow_runout": (sc_flow_runout, [("candidate", None, "pass")]),
+                                 ("baseline", PRE_EMULATOR, "bug")]),
+    "flow_runout": (sc_flow_runout, [("candidate", None, "pass"),
+                                     ("baseline", REFUSING_CHECK, "bug")]),
     "pause_dialogs": (sc_pause_dialogs, [("candidate", None, "pass"),
-                                         ("baseline", "origin/printer-dev", "bug")]),
+                                         ("baseline", PRE_EMULATOR, "bug")]),
     "pickup_wipe": (sc_pickup_wipe, [("candidate", None, "pass")]),
     # The pickup wipe as first installed: down to Z10 at the brush.
     "pickup_wipe_neg_z_move": (negative(
@@ -1132,7 +1305,9 @@ SCENARIOS = {
 def run_scenario(name, variant, ref, expect="pass"):
     fn = SCENARIOS[name][0]
     tree = tree_for(variant, ref or "origin/printer-dev")
-    tag = "%s__%s" % (name, variant if variant == "candidate" else tree)
+    if getattr(fn, "tree_patch", None):
+        tree = patched_tree(tree, fn.tree_patch, name)
+    tag = "%s__%s" % (name, variant if variant in ("candidate",) else tree)
     outdir = os.path.join(RESULTS, "sim", tag)
     shutil.rmtree(outdir, ignore_errors=True)
     os.makedirs(outdir, exist_ok=True)   # a bind-mounted dir can refuse rmtree

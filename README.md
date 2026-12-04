@@ -218,13 +218,16 @@ SA_UNLOAD TOOL=3
 While a print runs, each mounted tool's encoder is compared with how far its
 extruder was told to feed (`flow_watch_*` settings). A healthy tool sees
 94-101% of it. Below 80% you get a warning; below 50% twice running the
-print pauses and says which it is:
+print pauses. A dialog on the touchscreen and in Mainsail says which it is
+and offers the next step:
 
 - **not feeding**: filament is still at the entry. Check the extruder
-  tension, a partial clog, and drag on the spool, then `RESUME`.
+  tension, a partial clog, and drag on the spool, then `RESUME` (a button
+  on the dialog).
 - **the roll has run out**: the entry sensor is clear. What is left of the
   old filament is past the drive gear and can only leave through the
-  nozzle. So, in order:
+  nozzle. The dialog's **PURGE TAIL** button starts the chain, and the next
+  dialog's **LOAD** button continues it. From a console, in order:
 
 ```
 SA_PURGE_TAIL TOOL=1
@@ -238,6 +241,17 @@ SA_LOAD TOOL=1
 
   pushes the rest out with the new filament. Then `RESUME`. Loading straight
   over the old filament does not work.
+
+#### When a print starts: the material check
+
+Before the first line of a print runs, each tool the file uses is compared
+with what its path holds (`material_check`). PLA, PLA+ and PLA Matte count
+as one material; ASA and ABS do not. A tool the print needs with the wrong
+material, or with nothing loaded, **pauses the print before anything
+heats**. A dialog on every screen says what is wrong and what to do, for
+example "Swap T0 to ASA, then RESUME". Swap the filament and `RESUME`, or
+`RESUME` at once to print with what is loaded. The print is never failed
+for it.
 
 ### Status and diagnostics
 
@@ -504,10 +518,10 @@ All parameters are set in the `[autoloader]` section of `hardware.cfg`.
 | `runout_timeout` | `10` | Seconds the entry sensor must read clear before a loaded path is declared empty and its filament profile wiped |
 | `material_select_timeout` | `60` | Seconds a filament profile may sit on an empty path before it is wiped (`0` disables) |
 | *(variables.cfg)* `sa_high_speed_moves` | off | Set with `SA_HIGH_SPEED ENABLE=1`, or the guide's last page. Off, every blast runs at `feed_speed` so a first setup can be watched; on, at the encoder's measured top speed |
-| `material_check` | `stop` | When a print starts, each tool the file uses against what its path holds (PLA, PLA+ and PLA Matte match; ASA and ABS do not). `stop` refuses the print before anything heats and says why; `SA_SKIP_MATERIAL_CHECK` lets the next one through. `warn` or `off` |
+| `material_check` | `pause` | When a print starts, each tool the file uses against what its path holds (PLA, PLA+ and PLA Matte match; ASA and ABS do not). `pause` pauses before anything heats, with the reason on screen; `RESUME` prints it as it is. `warn` prints with a console warning; `off` |
 | `flow_watch_window` | `50` | During a print, mm of commanded extrusion per flow judgement: the mounted tool's encoder against its extruder |
 | `flow_watch_warn` | `0.80` | Fraction of the commanded feed the encoder must see, or a warning (`flow_alert` in the status) |
-| `flow_watch_pause` | `0.50` | Below this two windows running, the print pauses, saying whether the roll ran out (entry sensor clear) or the tool is not feeding (grip, clog, spool drag). `0` never pauses |
+| `flow_watch_pause` | `0.50` | Below this two windows running, the print pauses with a dialog on every screen, saying whether the roll ran out (entry sensor clear) or the tool is not feeding (grip, clog, spool drag). `0` never pauses |
 | `selector_max_travel` | `200.0` | Max mm for selector far-end detection / cal sweep |
 | `selector_homing_speed` | `50.0` | Homing approach speed (mm/s) |
 | `selector_homing_backoff` | `5.0` | Back-off distance before slow re-approach (mm) |

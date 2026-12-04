@@ -2874,6 +2874,14 @@ class SASequences:
             "SA: Path %d's tail is at the gears, %.0fmm purged. Put the new "
             "roll in and run SA_LOAD TOOL=%d: it pushes the rest out with the "
             "new filament." % (path, pushed, path))
+        # The run-out dialog's PURGE TAIL leads here; on the touchscreen the
+        # next step needs a button too, or the chain stops at a console line.
+        owner.show_dialog(
+            "T%d: tail purged" % path,
+            ["%.0fmm purged; the old filament's tail is in the gears." % pushed],
+            "Put the new roll in T%d's entry, then press LOAD. It pushes the "
+            "rest of the old filament out." % path,
+            [("LOAD T%d" % path, "SA_LOAD TOOL=%d" % path, "primary")])
 
     def recover(self, gcmd, path):
         """Push a remnant out of the head using the filament behind it.

@@ -276,9 +276,15 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
 - [ ] **Watch flow during a print with the encoders (Mike, 2026-12-03:
       "we should be able to track run out and filament clogs based on these
       findings").** **BUILT 2026-12-03 (6a00837, branch `emulator`),
-      proven in the emulator, not on the machine.**
+      proven in the emulator, deployed on printer-dev 17:36, not yet seen
+      on the machine.**
       - What it is: `FlowWatch` in autoloader.py, `flow_watch_window`, `_warn`
         and `_pause`.
+      - **Its pause puts the reason on every screen** (Mike, 2026-12-03:
+        "runout/clog/slipage should do the same thing", i.e. pause with the
+        error on screen). "Not feeding" offers RESUME. "Roll ran out" offers
+        PURGE TAIL, and SA_PURGE_TAIL ends with a LOAD button for the new
+        roll. The emulator's run-out reload is driven through those buttons.
       - In the emulator:
         - a healthy T1 was judged at 1.008 with no warning;
         - T1 at 30% grip paused "T1 is not feeding" (printer-dev printed on
@@ -387,14 +393,35 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
           line runs and nothing heats. No PRINT_START edit.
         - It reads only the first 512KB and last 256KB.
         - It compares by family: PLA = PLA+ = PLA Matte; ASA != ABS.
-        - `material_check: stop|warn|off`, default stop, and
-          `SA_SKIP_MATERIAL_CHECK` lets the next print through once.
-      - Emulator `material_check`, 8/8:
-        - the ASA file on PLA is refused with "T0: the print asks for ASA and
-          PLA is loaded", nothing heating;
-        - printer-dev printed it at 260C.
+      - **It PAUSES, it does not refuse** (Mike, 2026-12-03: "a mismatch or
+        empty channel should pause the print with the error on screen, i
+        don't want it to fail the print").
+        - `material_check: pause|warn|off`, default pause. The first
+          version's `stop` refused the print, and it now reads as pause.
+        - It pauses before line 1 with a dialog on every screen, e.g. "Swap
+          T0 to ASA, then RESUME. Or RESUME now to print as it is."
+        - `SA_SKIP_MATERIAL_CHECK` is gone: RESUME is the override.
+        - A pause before line 1 needed one fix. PAUSE saves the toolhead's
+          position, unhomed that is 0,0,0, and a load in the pause homes the
+          printer. RESUME would then have driven the nozzle to X0 Y0 Z0: the
+          negative control shows that move.
+        - So after a pause from here, pause_resume's RESUME first makes the
+          saved position the current one. The file's own start gcode
+          positions everything.
+      - Emulator `material_check`, every check passes:
+        - begun unhomed, the ASA file on PLA pauses with nothing heated and
+          the reason on screen;
+        - the swap in the pause (unload, which homes, ASA, load) resumes to
+          a finished print with no move below Z5 before line 1;
+        - RESUME at once prints as it is;
+        - an empty used tool pauses, saying "Load PLA on T3";
+        - b8fdaf4, the refusing version, fails it.
       - *Done when* is unchanged: the real 3dbenchy_ASA file, on the
-        machine.
+        machine. It should pause, show the dialog, and resume after a swap.
+      - Not covered: RESUME's toolchanger guard refuses when no tool is on
+        the shuttle. At line 1 the file has not yet picked one up, so a
+        material-check pause with every tool docked cannot be resumed;
+        cancel and start it again. This printer always ends with T0 mounted.
 - [ ] **Re-measure all six toolheads on one method.** Step 12 works and the
       code now uses its per-path figures, so the stale 50.0 defaults no longer
       decide anything. But the six stored sets were taken three different ways:

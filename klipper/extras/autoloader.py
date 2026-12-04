@@ -162,26 +162,48 @@ class FlowWatch:
         if (owner.flow_watch_pause > 0. and ratio < owner.flow_watch_pause
                 and self._low_runs >= 2 and self._paused_for is None):
             self._paused_for = path
+            pct = ratio * 100.
             if runout:
                 # Not "load a new roll": past the drive gear the old
                 # filament can only leave through the nozzle, and a load over
-                # it fails (emulator, 2026-12-03). SA_PURGE_TAIL first.
+                # it fails (emulator, 2026-12-03). SA_PURGE_TAIL first. No
+                # RESUME button: resuming is not the next step, and the
+                # print screen still has its own.
                 msg = ("T%d's roll has run out. What is left of it is past "
                        "the drive gear and can only leave through the nozzle: "
                        "run SA_PURGE_TAIL TOOL=%d, then put the new roll in, "
                        "SA_LOAD TOOL=%d, and RESUME." % (path, path, path))
+                dialog = (
+                    "Print paused: T%d's roll ran out" % path,
+                    ["T%d's encoder saw %.0f%% of the feed, and its entry "
+                     "sensor is clear." % (path, pct),
+                     "What is left is past the drive gear and can only leave "
+                     "through the nozzle."],
+                    "Press PURGE TAIL, then put the new roll in T%d and load "
+                    "it. RESUME once it is loaded." % path,
+                    [("PURGE TAIL", "SA_PURGE_TAIL TOOL=%d" % path,
+                      "primary")])
             else:
                 msg = ("T%d is not feeding: its encoder saw %.0f%% of what "
                        "the extruder pushed, twice running. Check the "
                        "extruder tension, a partial clog, and drag on the "
-                       "spool, then RESUME." % (path, ratio * 100.))
+                       "spool, then RESUME." % (path, pct))
+                dialog = (
+                    "Print paused: T%d is not feeding" % path,
+                    ["T%d's encoder saw %.0f%% of what its extruder pushed, "
+                     "twice running, with filament at the entry." % (path, pct)],
+                    "Check T%d's extruder tension, nozzle and spool drag, "
+                    "then RESUME. Its encoder saw %.0f%% of the feed."
+                    % (path, pct),
+                    [("RESUME", "RESUME", "primary")])
             owner.reactor.register_callback(
-                lambda et, m=msg: self._pause(m))
+                lambda et, m=msg, d=dialog: self._pause(m, d))
 
-    def _pause(self, msg):
+    def _pause(self, msg, dialog):
         """As Klipper's filament runout helper does it: tell pause_resume
         first, so the print stops at once, then run PAUSE (the printer's
-        own macro: retract, lift, park)."""
+        own macro: retract, lift, park). Then the reason goes up on every
+        screen -- after PAUSE, so it is not under the park moves."""
         owner = self.owner
         try:
             owner.printer.lookup_object('pause_resume').send_pause_command()
@@ -189,6 +211,7 @@ class FlowWatch:
             owner.gcode.run_script("PAUSE\nM400")
         except Exception:
             logging.exception("Autoloader: flow watch could not pause")
+        owner.show_dialog(*dialog)
 
     def get_status(self):
         return {'flow_ratio': list(self.ratios), 'flow_alert': self.alert}
@@ -207,9 +230,26 @@ class MaterialCheck:
     TODO.md's done-when: that file, started with PLA on T0, stops before
     heating and says ASA was asked for and PLA is loaded.
 
+    What it does about it: PAUSES the print before its first line, with the
+    reason on every screen (Mike, 2026-12-03: "a mismatch or empty channel
+    should pause the print with the error on screen, i don't want it to fail
+    the print"). It used to refuse the print, which threw the job away and
+    left the reason in a console. Paused, the operator swaps the filament
+    and resumes the same job -- or resumes at once to print as it is, which
+    is why there is no longer a command to skip the check.
+
     Where: SDCARD_PRINT_FILE is wrapped, which every way of starting a print
     uses (Mainsail, KlipperScreen, Moonraker's queue). Checking there needs
-    no edit to anyone's PRINT_START, and a refusal leaves nothing heating.
+    no edit to anyone's PRINT_START, and a pause there leaves nothing heating.
+
+    The resume needs one thing a mid-print pause does not. PAUSE saves the
+    toolhead's position and RESUME drives back to it -- and before line 1
+    that position is wherever the toolhead stood, on a freshly restarted
+    printer 0,0,0 and not homed. A load in the pause homes the printer, so
+    RESUME would then drive the nozzle to X0 Y0 Z0 (emulator, 2026-12-03).
+    So pause_resume's own RESUME is wrapped, and after a pause from here the
+    saved position becomes the current one: nothing has printed, the file's
+    start gcode positions everything itself, and the resume does not move.
 
     What it reads: only the file's ends, never the whole file -- this
     machine has a Timer too close history and a print can be 6MB. BambuStudio
@@ -220,8 +260,8 @@ class MaterialCheck:
 
     How strict: by family -- the leading letters, so PLA, PLA+ and PLA Matte
     are one family and ASA and ABS are two. A used tool whose path holds
-    nothing is flagged too. `material_check`: stop (refuse the print), warn,
-    or off; SA_SKIP_MATERIAL_CHECK lets the next print through once.
+    nothing is flagged too. `material_check`: pause (the default), warn
+    (print, with a console warning), or off.
     """
 
     HEAD = 512 * 1024
@@ -229,8 +269,10 @@ class MaterialCheck:
 
     def __init__(self, owner):
         self.owner = owner
-        self.skip_next = False
+        # True from a pause made here until the print resumes or ends.
+        self.start_pause = False
         self._orig = None
+        self._resume_orig = None
 
     def install(self):
         gcode = self.owner.gcode
@@ -242,13 +284,97 @@ class MaterialCheck:
         self._orig = orig
 
         def wrapped(gcmd, orig=orig):
-            self.check(gcmd)
+            bad = self.check(gcmd)
             orig(gcmd)
+            if bad:
+                self.pause_at_start(gcmd, *bad)
         gcode.register_command(
             'SDCARD_PRINT_FILE', wrapped,
             desc="Loads a SD file and starts the print. May include files in "
                  "subdirectories. (Autoloader: checks the file's materials "
                  "against the loaded paths first.)")
+        self._wrap_resume()
+
+    def _resume_name(self):
+        """The name pause_resume's own RESUME now answers to. A RESUME macro
+        renames it with rename_existing -- RESUME_BASE on this printer and in
+        Mainsail's config -- and a macro of that name could rename it again,
+        so the chain is followed."""
+        printer = self.owner.printer
+        name, seen = 'RESUME', set()
+        while name not in seen:
+            seen.add(name)
+            mac = (printer.lookup_object('gcode_macro %s' % name, None)
+                   or printer.lookup_object('gcode_macro %s' % name.lower(),
+                                            None))
+            ren = getattr(mac, 'rename_existing', None) if mac else None
+            if not ren:
+                return name
+            name = ren.strip().upper()
+        return None
+
+    def _wrap_resume(self):
+        """See the class docstring: RESUME after a pause made here must not
+        drive back to a position saved before anything was homed. Wrapped at
+        pause_resume's own command, not the RESUME macro, because the macro
+        may re-detect the tool first, which changes the position the restore
+        is measured in."""
+        gcode = self.owner.gcode
+        name = self._resume_name()
+        orig = gcode.register_command(name, None) if name else None
+        if orig is None:
+            logging.warning("Autoloader: pause_resume's RESUME not found; a "
+                            "resume after a material-check pause will drive "
+                            "back to where the print was paused")
+            return
+        self._resume_orig = orig
+
+        def resumed(gcmd, orig=orig):
+            self._before_resume()
+            orig(gcmd)
+        gcode.register_command(name, resumed)
+
+    def _before_resume(self):
+        if not self.start_pause:
+            return
+        self.start_pause = False
+        try:
+            gm = self.owner.printer.lookup_object('gcode_move')
+            state = gm.saved_states.get('PAUSE_STATE')
+            if state is None:
+                return
+            gm.reset_last_position()
+            state['last_position'][:3] = list(gm.last_position[:3])
+        except Exception:
+            logging.exception("Autoloader: could not clear the resume move "
+                              "after a material-check pause")
+
+    def pause_at_start(self, gcmd, bad, wants):
+        """Pause before the file's first line and say why on every screen.
+
+        As the runout helper does it: tell pause_resume first, which stops
+        the file before it can run a line (it waits for the command in hand,
+        this one), then the printer's own PAUSE. Its park needs a homed
+        printer and its retract a hot nozzle; it skips both otherwise, so at
+        line 1 it parks nothing and only marks the job paused."""
+        owner = self.owner
+        try:
+            owner.printer.lookup_object('pause_resume').send_pause_command()
+            owner.gcode.run_script_from_command("PAUSE")
+        except Exception:
+            logging.exception("Autoloader: material check could not pause")
+        self.start_pause = owner.sequences._print_paused()
+        detail = ["%s." % b for b in bad]
+        todo = "; ".join(wants)
+        todo = todo[:1].upper() + todo[1:]
+        gcmd.respond_info(
+            "SA: PAUSED before the print's first line — material check: %s. "
+            "%s, then RESUME, or RESUME now to print as it is."
+            % ("; ".join(bad), todo))
+        owner.show_dialog(
+            "Print paused: material check", detail,
+            "%s, then RESUME. Or RESUME now to print as it is." % todo,
+            [("RESUME", "RESUME", "primary")])
 
     @staticmethod
     def family(name):
@@ -307,6 +433,7 @@ class MaterialCheck:
         return tool if tool < owner.num_paths else None
 
     def problems(self, types, used):
+        """[(what is wrong, what to do about it)] per used tool."""
         owner = self.owner
         out = []
         for t in used:
@@ -319,25 +446,25 @@ class MaterialCheck:
             have = owner.path_materials[p] or ''
             state = owner.path_states[p]
             if state not in (owner.STATE_LOADED, owner.STATE_LOW):
-                out.append("T%d: the print asks for %s and path %d is not "
-                           "loaded (%s)" % (t, want, p, state))
+                out.append(("T%d: the print asks for %s and path %d is not "
+                            "loaded (%s)" % (t, want, p, state),
+                            "load %s on T%d" % (want, t)))
             elif not have:
-                out.append("T%d: the print asks for %s and path %d's "
-                           "material is not set" % (t, want, p))
+                out.append(("T%d: the print asks for %s and path %d's "
+                            "material is not set" % (t, want, p),
+                            "set T%d's material (%s)" % (t, want)))
             elif self.family(want) != self.family(have):
-                out.append("T%d: the print asks for %s and %s is loaded"
-                           % (t, want, have))
+                out.append(("T%d: the print asks for %s and %s is loaded"
+                            % (t, want, have),
+                            "swap T%d to %s" % (t, want)))
         return out
 
     def check(self, gcmd):
+        """None when the print may simply start; otherwise (problems,
+        actions) for pause_at_start. `warn` reports and returns None."""
         owner = self.owner
         if owner.material_check == 'off':
-            return
-        if self.skip_next:
-            self.skip_next = False
-            gcmd.respond_info("SA: Material check skipped for this print, "
-                              "as asked.")
-            return
+            return None
         try:
             sd = owner.printer.lookup_object('virtual_sdcard')
             fname = gcmd.get('FILENAME', '').strip()
@@ -348,24 +475,23 @@ class MaterialCheck:
         except Exception:
             logging.exception("Autoloader: material check could not read "
                               "the file -- the print goes ahead")
-            return
+            return None
         if not types or not used:
             gcmd.respond_info("SA: This file has no per-tool material list, "
                               "so its materials were not checked.")
-            return
-        bad = self.problems(types, used)
-        if not bad:
+            return None
+        found = self.problems(types, used)
+        if not found:
             gcmd.respond_info(
                 "SA: Materials match: %s." % ", ".join(
                     "T%d %s" % (t, types[t]) for t in used if t < len(types)))
-            return
-        msg = ("Material check: %s. Load the right filament, or to print "
-               "anyway run SA_SKIP_MATERIAL_CHECK and start it again."
-               % "; ".join(bad))
+            return None
+        bad = [b for b, _w in found]
         if owner.material_check == 'warn':
-            gcmd.respond_info("SA: WARNING — " + msg)
-            return
-        raise gcmd.error("SA: Print not started. " + msg)
+            gcmd.respond_info("SA: WARNING — material check: %s. Printing "
+                              "anyway (material_check: warn)." % "; ".join(bad))
+            return None
+        return bad, [w for _b, w in found]
 
 class Autoloader:
     # Hard floor for SA_FORM_TIP's min_extrude_temp override. Below roughly
@@ -537,9 +663,13 @@ class Autoloader:
                                                  minval=0., maxval=1.)
         # Material check (MaterialCheck below): at print start, the file's
         # per-tool materials against what each path holds.
+        # 'stop' was the first default (2026-12-03, one day: it refused the
+        # print). It reads as 'pause' rather than stopping a printer from
+        # starting over a word in its config.
         self.material_check = config.getchoice(
-            'material_check', {'stop': 'stop', 'warn': 'warn', 'off': 'off'},
-            'stop')
+            'material_check', {'pause': 'pause', 'warn': 'warn', 'off': 'off',
+                               'stop': 'pause'},
+            'pause')
         self.selector_max_travel     = config.getfloat('selector_max_travel',     200.0)
         self.selector_homing_speed   = config.getfloat('selector_homing_speed',    50.0)
         self.selector_homing_backoff = config.getfloat('selector_homing_backoff',   5.0)
@@ -798,6 +928,8 @@ class Autoloader:
         # ── Startup ───────────────────────────────────────────────────────────
         self._register_commands()
         self.material_checker = MaterialCheck(self)
+        # A dialog shown while a print was paused, still up (show_dialog).
+        self._pause_dialog_open = False
         self.printer.register_event_handler('klippy:ready', self._on_ready)
         logging.info("Autoloader: initialized — %d paths", self.num_paths)
 
@@ -980,6 +1112,12 @@ class Autoloader:
                 if ps is None or \
                         ps.get_status(eventtime).get('state') != 'paused':
                     self.sequences.forget_pause()
+                    self.material_checker.start_pause = False
+                    if self._pause_dialog_open:
+                        # Resumed from the print screen, or cancelled: the
+                        # reason it paused no longer holds.
+                        self._pause_dialog_open = False
+                        self.gcode.respond_raw("// action:prompt_end")
             except Exception:
                 logging.exception("Autoloader: pause check failed")
             for i in range(self.num_paths):
@@ -1421,6 +1559,42 @@ class Autoloader:
                 and (path < len(self._toolhead_to_nozzle)
                      and self._toolhead_to_nozzle[path] > 0))
 
+    def show_dialog(self, title, lines, ks_line, buttons=()):
+        """A dialog on every screen: why a print paused, and the next step.
+
+        Mike, 2026-12-03: a wrong or empty channel, a run-out, a clog or
+        slipping "should pause the print with the error on screen". A console
+        line is not on screen: nobody reads the console from across the room.
+
+        Klipper's action:prompt protocol, which Mainsail, Fluidd and
+        KlipperScreen all render, from one emission. The two read prompt_text
+        differently (sa_calibration._emit_ui_prompt has the detail):
+        Mainsail shows every line as a paragraph, KlipperScreen keeps only
+        the LAST. So `lines` are the detail for the web, and `ks_line` goes
+        last and must stand on its own -- lead with what to do, about 150
+        characters. `buttons` are (label, gcode, style); CLOSE is added, and
+        nothing here cancels a print. One shown while a print is paused is
+        closed by the state monitor once it is not, however it resumed.
+        """
+        r = self.gcode.respond_raw
+        self._pause_dialog_open = self.sequences._print_paused()
+        try:
+            r("// action:prompt_end")
+            r("// action:prompt_begin %s" % title)
+            for line in lines:
+                r("// action:prompt_text %s" % line)
+            r("// action:prompt_text %s" % ks_line)
+            if buttons:
+                r("// action:prompt_button_group_start")
+                for label, gcode, style in buttons:
+                    r("// action:prompt_button %s|%s|%s" % (label, gcode, style))
+                r("// action:prompt_button_group_end")
+            r("// action:prompt_footer_button CLOSE|RESPOND TYPE=command "
+              "MSG=action:prompt_end|secondary")
+            r("// action:prompt_show")
+        except Exception:
+            logging.exception("Autoloader: could not show the dialog %r", title)
+
     def _is_printing(self):
         """True only during a real print job.
 
@@ -1638,12 +1812,6 @@ class Autoloader:
         self._persist_variables({'sa_lastprofile_%d' % path: prof})
         logging.info("Autoloader: stashed profile on path %d (%s)",
                      path, self._profile_label(prof))
-
-    def _cmd_skip_material_check(self, gcmd):
-        self.material_checker.skip_next = True
-        gcmd.respond_info(
-            "SA: The next print starts without the material check. Only that "
-            "one; the check is back for the print after it.")
 
     def _cmd_restore_profile(self, gcmd):
         """SA_RESTORE_PROFILE TOOL=N — put back the profile a wipe removed.
@@ -2256,9 +2424,6 @@ class Autoloader:
              self._cmd_high_speed,
              "Blast at the encoder's measured top speed, or slow for a first "
              "setup. [ENABLE=0|1]"),
-            ('SA_SKIP_MATERIAL_CHECK',
-             self._cmd_skip_material_check,
-             "Start the next print without the material check, once"),
             ('SA_FORM_TIP',
              self._cmd_form_tip,
              "Run only the tip-forming sequence, for tuning. TOOL=N "

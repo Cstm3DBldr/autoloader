@@ -271,6 +271,26 @@ fast-forward, and `git diff origin/printer-dev emulator` is empty.
 - (A `variable_z` brush height for `SA_CLEAN_NOZZLE` was added overnight and
   withdrawn the same day: the brush is on the gantry and needs none.)
 
+**Same evening: pause, never fail** (Mike: "a mismatch or empty channel
+should pause the print with the error on screen, i don't want it to fail
+the print, runout/clog/slipage should do the same thing").
+- The material check pauses before line 1 instead of refusing the print.
+  `material_check: pause|warn|off`; the old `stop` reads as pause.
+  `SA_SKIP_MATERIAL_CHECK` was removed, because RESUME is the override.
+- Every pause the autoloader makes puts a dialog on every screen:
+  `Autoloader.show_dialog`, using Klipper's action:prompt protocol.
+  - The run-out dialog offers PURGE TAIL. SA_PURGE_TAIL then offers LOAD.
+  - "Not feeding" offers RESUME.
+  - A dialog shown in a pause closes itself once the print is no longer
+    paused.
+- One fix came with it. After a material-check pause, pause_resume's own
+  RESUME first sets the saved position to the current one. Otherwise a load
+  in that pause homes the printer, and RESUME then drives the nozzle to the
+  0,0,0 saved before homing. The emulator's negative control shows that
+  move.
+- Emulator baselines are now pinned by commit (`PRE_EMULATOR`,
+  `REFUSING_CHECK` in `sim.py`), so they stay put as printer-dev moves.
+
 Next are the machine checks in TODO.md, once Mike allows motion.
 
 ## Where things stand — 2026-10-11
