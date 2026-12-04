@@ -266,6 +266,12 @@ class MaterialCheck:
 
     HEAD = 512 * 1024
     TAIL = 256 * 1024
+    # The dialog follows the pause by this long. KlipperScreen answers a
+    # print going ready -> paused by switching to its print screen with
+    # remove_all, which removes every open dialog: on the machine
+    # (2026-12-03 21:51) it showed this one, then took it down 0.27s later.
+    # Its state change and panel switch were done within 0.6s.
+    SHOW_DELAY = 2.0
 
     def __init__(self, owner):
         self.owner = owner
@@ -374,11 +380,18 @@ class MaterialCheck:
         # CANCEL here and not in the flow watch's dialogs: nothing has printed
         # yet, so a mis-tap costs nothing. Mid-print, beside RESUME, it would
         # end hours of work in one tap -- a prompt button asks no questions.
-        owner.show_dialog(
-            "Print paused: material check", detail,
-            "%s, then RESUME. Or RESUME now to print as it is." % todo,
-            [("RESUME", "RESUME", "primary"),
-             ("CANCEL", "CANCEL_PRINT", "error")])
+        dialog = ("Print paused: material check", detail,
+                  "%s, then RESUME. Or RESUME now to print as it is." % todo,
+                  [("RESUME", "RESUME", "primary"),
+                   ("CANCEL", "CANCEL_PRINT", "error")])
+
+        # Later, not now: see SHOW_DELAY. Skipped if the pause is already
+        # over (a quick RESUME or cancel clears start_pause).
+        def show(eventtime, d=dialog):
+            if self.start_pause and owner.sequences._print_paused():
+                owner.show_dialog(*d)
+        owner.reactor.register_callback(
+            show, owner.reactor.monotonic() + self.SHOW_DELAY)
 
     @staticmethod
     def family(name):

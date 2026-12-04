@@ -980,9 +980,20 @@ def check_body(temp):
     return ["SIM_MARK TEXT=file_start"] + heating_body(temp) + ["M104 S0", "M140 S0"]
 
 
-def start_paused(m, fname):
-    """Start *fname*; (command status, print_stats state, output)."""
+DEFERRED = "the dialog waits until KlipperScreen has switched screens"
+
+
+def start_paused(m, fname, immediate=None):
+    """Start *fname*; (command status, print_stats state, output). The
+    material check's dialog follows the pause by MaterialCheck.SHOW_DELAY,
+    so wait past that. *immediate*, a list, gets the output that came with
+    the command itself."""
     st, said = m.g("SDCARD_PRINT_FILE FILENAME=%s" % fname, 60, expect="any")
+    if immediate is not None:
+        immediate.append(said)
+    n0 = len(m.api.output)
+    m.api.drain(3.0)
+    said += "\n" + "\n".join(m.api.output[n0:])
     return st, started(m)[0], said
 
 
@@ -1014,7 +1025,8 @@ def sc_material_check(m):
         return checks
     m.g("SIM_TRACE ON=1")
     bambu_file("sim_asa.gcode", ["ASA"] * 6, [0], check_body(260), 260)
-    st, ps, said = start_paused(m, "sim_asa.gcode")
+    first = []
+    st, ps, said = start_paused(m, "sim_asa.gcode", first)
     _ps, ext, bed = started(m)
     checks.append(chk("ASA on PLA: the print pauses, it does not fail",
                       st == "ok" and ps == "paused",
@@ -1032,6 +1044,12 @@ def sc_material_check(m):
                       0 < len(line) <= 160 and "RESUME" in line, line))
     checks.append(chk("the dialog offers RESUME",
                       d is not None and ("RESUME", "RESUME") in d["buttons"], d))
+    # KlipperScreen takes down every dialog when a print goes ready -> paused
+    # (its switch to the print screen): on the machine, 0.27s after showing
+    # this one. So it must come after that, not with the pause.
+    checks.append(chk(DEFERRED, d is not None and not dialogs(first[0]),
+                      "with the pause: %d dialogs; after: %s"
+                      % (len(dialogs(first[0])), d and d["title"])))
     if ps != "paused":
         return checks
     # The swap, in the pause. SA_UNLOAD homes the printer first.
@@ -1377,6 +1395,13 @@ SCENARIOS = {
         sc_cancel_paused, CANCEL_COLD,
         mutate_cfg("macros.cfg", "    {% if hot %}\n    G92 E0",
                    "    {% if true %}\n    G92 E0")),
+        [("candidate", None, "pass")]),
+    # The dialog shown with the pause, as on 2026-12-03 21:51, when the
+    # touchscreen took it down at once.
+    "material_check_neg_deferred": (negative_code(
+        sc_material_check, DEFERRED,
+        [("klipper/extras/autoloader.py", "    SHOW_DELAY = 2.0\n",
+          "    SHOW_DELAY = 0.0\n")]),
         [("candidate", None, "pass")]),
     "force_clear": (sc_force_clear, [("candidate", None, "pass")]),
     "load_retry": (sc_load_retry, [("candidate", None, "pass")]),

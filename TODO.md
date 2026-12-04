@@ -438,6 +438,14 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
             error.
         - *Done when:* on the machine, press CANCEL in the 3dbenchy_ASA
           pause and the print reads cancelled.
+      - **Machine test 1, 2026-12-03 21:51:** paused before line 1 with
+        nothing heated. Mainsail showed the dialog; the touchscreen did not.
+        - KlipperScreen showed it, then its switch to the print screen
+          (`show_panel(..., remove_all=True)`) removed every dialog 0.27s
+          later.
+        - Fix: the dialog now comes 2s after the pause (`SHOW_DELAY`).
+          Mid-print dialogs are unaffected: with the print screen already
+          open, KlipperScreen goes back to it instead of removing dialogs.
 - [ ] **Re-measure all six toolheads on one method.** Step 12 works and the
       code now uses its per-path figures, so the stale 50.0 defaults no longer
       decide anything. But the six stored sets were taken three different ways:
