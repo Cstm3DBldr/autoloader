@@ -48,6 +48,15 @@
 #
 # Docked-tool probes follow the tool actually on the shuttle, so tool changes
 # and DETECT_ACTIVE_TOOL_PROBE work across a whole print.
+#
+# The tool offset calibration pin (`[tools_calibrate]`, CALIBRATE_TOOL_OFFSETS).
+# A vertical cylinder at `cal_pin` (x, y, top z) of `cal_pin_radius`. Each
+# tool's nozzle tip sits SIM_NOZZLE's (x, y, z) from T0's, so the toolhead
+# stands at the tip plus that offset. A tools_calibrate probing move is cut
+# short where the tip meets the pin, exactly as a drive move is cut at its
+# sensor, so the calibration measures the offsets it was given. SIM_CALPIN
+# DRIFT_*= moves the pin a little after every touch: a sensor or frame that
+# is still settling.
 import json
 import logging
 import math
@@ -97,6 +106,13 @@ class FilamentSim:
         self._mounted = config.getint('mounted_tool', 0)
         self._homing_path = None
         self._drive_engaged = False
+        self.cal_pin = [float(v) for v in
+                        config.get('cal_pin', '230.4,342.7,4.2').split(',')]
+        self.cal_pin_r = config.getfloat('cal_pin_radius', 2.0)
+        self.cal_drift = [0., 0., 0.]
+        self.cal_touches = 0
+        self.nozzle = {}
+        self._cal_axis = None
         self.printer.register_event_handler("klippy:ready", self._ready)
         self.printer.register_event_handler("homing:homing_move_begin",
                                             self._home_begin)
@@ -106,7 +122,9 @@ class FilamentSim:
                          ('SIM_TRACE', self.cmd_TRACE),
                          ('SIM_MARK', self.cmd_MARK),
                          ('SIM_STATE', self.cmd_STATE),
-                         ('SIM_SLEEP', self.cmd_SLEEP)]:
+                         ('SIM_SLEEP', self.cmd_SLEEP),
+                         ('SIM_NOZZLE', self.cmd_NOZZLE),
+                         ('SIM_CALPIN', self.cmd_CALPIN)]:
             self.gcode.register_command(name, fn)
 
     # ── geometry, read from the autoloader at use (calibrations can change) ──
@@ -180,12 +198,20 @@ class FilamentSim:
     def _wrap_toolhead(self):
         th = self.printer.lookup_object('toolhead')
         orig = th.move
+        orig_drip = th.drip_move
 
         def move(newpos, speed):
             old = list(th.get_position())
             orig(newpos, speed)
             self._on_toolhead_move(old, list(newpos), speed)
         th.move = move
+
+        def drip_move(newpos, speed, drip_completion):
+            if self._cal_axis is not None:
+                newpos = self._cal_contact(list(th.get_position()),
+                                           list(newpos))
+            return orig_drip(newpos, speed, drip_completion)
+        th.drip_move = drip_move
 
     def _wrap_steppers(self):
         o = self.owner
@@ -428,15 +454,63 @@ class FilamentSim:
     # ── sensor-stopped drive moves ───────────────────────────────────────────
     def _home_begin(self, hmove):
         self._homing_path = None
+        self._cal_axis = None
         o = self.owner
         eps = getattr(o, '_ext_endstops', []) or []
+        cal = self.printer.lookup_object('tools_calibrate', None)
+        cal_probes = cal.probe_multi_axis.mcu_probe if cal is not None else []
         for es, _name in hmove.endstops:
             for p, e in enumerate(eps):
                 if e is es:
                     self._homing_path = p
+            for axis, e in enumerate(cal_probes):
+                if e is es:
+                    self._cal_axis = axis
 
     def _home_end(self, hmove):
         self._homing_path = None
+        if self._cal_axis is not None:
+            self.cal_touches += 1
+            self.cal_pin = [self.cal_pin[i] + self.cal_drift[i]
+                            for i in range(3)]
+        self._cal_axis = None
+
+    # ── the tool offset calibration pin ──────────────────────────────────────
+    def _cal_contact(self, start, target):
+        """Where a tools_calibrate probing move from *start* to *target*
+        (toolhead coordinates, one axis) meets the pin. A miss raises what the
+        printer would (Klipper's homing turns it into "Error during homing
+        move"); already touching stops at once, which Klipper reports as
+        triggered before movement."""
+        a = self._cal_axis
+        d = target[a] - start[a]
+        if not d:
+            return target
+        n = self.nozzle.get(self.mounted(), [0., 0., 0.])
+        tip = [start[i] - n[i] for i in range(3)]
+        px, py, pz = self.cal_pin
+        r = self.cal_pin_r
+        miss = self.printer.command_error(
+            "sim: T%d's nozzle missed the calibration pin" % self.mounted())
+        if a == 2:
+            if d > 0 or math.hypot(tip[0] - px, tip[1] - py) > r:
+                raise miss
+            hit = pz + n[2]
+        else:
+            centre = (px, py)
+            o = 1 - a
+            off = tip[o] - centre[o]
+            if abs(off) >= r or tip[2] >= pz:
+                raise miss
+            half = math.sqrt(r * r - off * off)
+            hit = (centre[a] - half if d > 0 else centre[a] + half) + n[a]
+        if (hit - start[a]) * d < 0:
+            hit = start[a]
+        if abs(hit - start[a]) > abs(d):
+            raise miss
+        out = list(target)
+        out[a] = hit
+        return out
 
     def _shorten_to_sensor(self, start, target):
         p = self._homing_path
@@ -586,6 +660,25 @@ class FilamentSim:
 
     def cmd_MARK(self, gcmd):
         self._event('mark', text=gcmd.get('TEXT', ''))
+
+    def cmd_NOZZLE(self, gcmd):
+        """SIM_NOZZLE TOOL=n [X=] [Y=] [Z=] -- where tool n's nozzle tip
+        really is, from T0's: the offset a calibration should find."""
+        t = gcmd.get_int('TOOL')
+        cur = self.nozzle.get(t, [0., 0., 0.])
+        self.nozzle[t] = [gcmd.get_float(k, cur[i]) for i, k in
+                          enumerate('XYZ')]
+        gcmd.respond_info("sim: T%d nozzle at %s from T0's" % (t, self.nozzle[t]))
+
+    def cmd_CALPIN(self, gcmd):
+        """SIM_CALPIN [X=] [Y=] [Z=] [DRIFT_X=] [DRIFT_Y=] [DRIFT_Z=] -- move
+        the calibration pin; DRIFT_* moves it that far after every touch."""
+        self.cal_pin = [gcmd.get_float(k, self.cal_pin[i]) for i, k in
+                        enumerate('XYZ')]
+        self.cal_drift = [gcmd.get_float('DRIFT_' + k, self.cal_drift[i])
+                          for i, k in enumerate('XYZ')]
+        gcmd.respond_info("sim: pin %s, drift per touch %s"
+                          % (self.cal_pin, self.cal_drift))
 
     def cmd_STATE(self, gcmd):
         out = {}

@@ -134,8 +134,32 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         - print an old -> new table, and save only when the drift is small
           and no tool moved more than a limit;
         - `REPEAT=2` picks each tool up twice and reports the spread.
-        About 20 minutes for six tools, double with REPEAT=2. Waiting on
-        Mike's go; "not right now" still stands for running it.
+        About 20 minutes for six tools, double with REPEAT=2.
+      - **WRITTEN 2026-12-04 (Mike: "yes write it, we'll run it later").
+        NOT installed on the printer.** Mike left the machine for the day
+        ("dont run any motion commands"), so nothing touched it. The text is
+        `CAL_NEW` / `CAL_RETRY_NEW` in `tests/update_compat/lib/printer_edits.py`:
+        the same command name, plus `_TOC_STATE/_RESET/_STEP/_RECORD/_FINISH`
+        and `samples_tolerance_retries: 3`. `printer_edits.apply()` now
+        checks every edit before writing anything, and backs a file up
+        once, not once per edit (two edits to one file used to leave a
+        backup that already held the first edit).
+        **Proven without the printer:**
+        - `tests/test_calibrate_tool_offsets.py`, in the printer's own
+          Python and Jinja (read-only, no Klipper contact): 12 checks.
+          Sequence, held temperature, the table, each refusal, and a stop
+          part way staging nothing. Three broken copies are each caught.
+        - The emulator (`sim:tool_offsets*`), which now models the
+          calibration pin (`SIM_NOZZLE`, `SIM_CALPIN`). Real Klipper and the
+          real toolchanger run the whole command. It recovers the nozzle
+          offsets it was given to within a motor step. The order is right,
+          every tool is brushed with crash detection off, nothing goes below
+          Z25 except over the pin, and the heaters are off at the end. A
+          drifting pin is refused. A stop at T3 stages nothing, while the
+          old macro, given the same failure, left T1 and T2 staged.
+        **To run it:** `python3 ~/autoloader/tests/update_compat/lib/printer_edits.py ~/printer_data/config`
+        (backs up first), RESTART, then `CALIBRATE_TOOL_OFFSETS SAVE=0`
+        once to read the table, then the real run. Clear the bed.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.

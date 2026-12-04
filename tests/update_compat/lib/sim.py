@@ -19,6 +19,7 @@ klippy.log) and $RESULTS/sim/summary.md.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -126,6 +127,15 @@ def tree_for(variant, ref):
 
 
 # ── a running Klipper ────────────────────────────────────────────────────────
+def unexpected(problems, expected):
+    """The log problems a scenario did not inject on purpose. *expected* is
+    a regex a scenario sets (`fn.expected_log`) for the one fault it causes;
+    everything else in the log still counts."""
+    if not expected:
+        return problems
+    return [p for p in problems if not re.search(expected, p)]
+
+
 class Machine:
     def __init__(self, tag, variant_tree, mutation=None):
         self.tag = tag
@@ -154,6 +164,7 @@ class Machine:
         self.info = S.wait_state(self.api, 180)
         self.api.subscribe_output()
         self.steps = []
+        self.expected_log = None   # set by run_scenario from the scenario
         # the model initializes a second after ready (see _late_init)
         deadline = time.time() + 20
         while self.ready() and time.time() < deadline:
@@ -174,7 +185,7 @@ class Machine:
         self.api.drain(0.2)
         with open(self.logpath, errors="replace") as f:
             f.seek(before)
-            probs = S.log_problems(f.read())
+            probs = unexpected(S.log_problems(f.read()), self.expected_log)
         out = "\n".join(self.api.output)
         if status == "timeout":
             outcome = "HANG"
@@ -1346,6 +1357,7 @@ def negative(base_fn, must_fail, mutation):
                     hit[0]["detail"] if hit else "check missing")]
     fn.__doc__ = "Negative control for %s." % base_fn.__name__
     fn.mutation = mutation
+    fn.expected_log = getattr(base_fn, "expected_log", None)
     return fn
 
 
@@ -1355,6 +1367,174 @@ def negative_code(base_fn, must_fail, patches):
     fn = negative(base_fn, must_fail, None)
     fn.tree_patch = patches
     return fn
+
+
+# ── CALIBRATE_TOOL_OFFSETS (lib/printer_edits.py, 2026-12-04) ────────────────
+# Where each tool's nozzle really is, from T0's: what a run should find. Each
+# is a few hundredths off the printer's saved value, as a real run would be.
+TOC_TRUE = {1: (0.605, -1.5012, 0.315), 2: (0.93, -0.74, 0.405),
+            3: (0.43, -0.50, 0.06), 4: (0.91, -1.46, 0.26),
+            5: (1.16, -0.71, -0.02)}
+TOC_PIN = (230.4, 342.7)
+TOC_OPTS = ("gcode_x_offset", "gcode_y_offset", "gcode_z_offset")
+TOC_CFG = "Toolchanger/calibrate-offsets.cfg"
+
+
+def both(*mutations):
+    def fn(cfgdir):
+        for mu in mutations:
+            mu(cfgdir)
+    return fn
+
+
+# SAVE_CONFIG would restart this Klipper under the test: a mark instead, and
+# the staged values are read from configfile's pending items.
+TOC_NO_RESTART = mutate_cfg(TOC_CFG, "    SAVE_CONFIG\n    {% endif %}",
+                            "    SIM_MARK TEXT=save_config\n    {% endif %}")
+# The macro this replaced, for the negative control.
+TOC_OLD_MACRO = both(
+    mutate_cfg(TOC_CFG, printer_edits.CAL_NEW, printer_edits.CAL_OLD),
+    mutate_cfg(TOC_CFG, "    SAVE_CONFIG\n", "    SIM_MARK TEXT=save_config\n"))
+
+
+def _toc_setup(m, true=TOC_TRUE):
+    for n, (x, y, z) in true.items():
+        m.g("SIM_NOZZLE TOOL=%d X=%s Y=%s Z=%s" % (n, x, y, z))
+    m.g("SIM_TRACE ON=1")
+
+
+def _toc_pending(m):
+    """Staged for SAVE_CONFIG: {tool number: {option: value}}."""
+    st = m.query({"configfile": ["save_config_pending_items"]})
+    items = st.get("configfile", {}).get("save_config_pending_items") or {}
+    out = {}
+    for sect, opts in items.items():
+        if sect.lower().startswith("tool t"):
+            out[int(sect.split()[-1].lstrip("Tt"))] = {
+                k.lower(): float(v) for k, v in opts.items()}
+    return out
+
+
+def _toc_live(m):
+    st = m.query({"tool T%d" % n: list(TOC_OPTS) for n in TOC_TRUE})
+    return {n: [round(float(st.get("tool T%d" % n, {}).get(o, 0.)), 5)
+                for o in TOC_OPTS] for n in TOC_TRUE}
+
+
+def _marks(tr, text):
+    return [e for e in tr if e.get("kind") == "event"
+            and e.get("name") == "mark" and e.get("text") == text]
+
+
+def sc_tool_offsets(m):
+    """CALIBRATE_TOOL_OFFSETS, run for real against the calibration pin.
+
+    Every tool's nozzle is put a few hundredths from its saved offset
+    (SIM_NOZZLE). One command must then: home, level, find the pin with T0,
+    measure T1-T5, measure T0 again, and stage exactly the offsets it was
+    given, then reach SAVE_CONFIG (a mark here, so this Klipper keeps
+    running). On the way: every tool brushed with crash detection off, every
+    heater off at the end, and nothing below Z25 except over the pin -- the
+    version it replaced went to X175 Y175 Z10, into anything printed there."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    _toc_setup(m)
+    st, said = m.g("CALIBRATE_TOOL_OFFSETS", 1800, expect="any")
+    tr = m.trace()
+    tail = [l for l in said.splitlines() if "CALIBRATE_TOOL_OFFSETS" in l
+            or l.startswith("!!")][-8:]
+    checks.append(chk("runs to the end and every check passes",
+                      st == "ok" and "every check passed" in said,
+                      "%s: %s" % (st, tail)))
+    order = [to for _i, _f, to in tool_changes(tr)]
+    first = order.index(1) if 1 in order else len(order)
+    checks.append(chk("T0, then T1 to T5, then T0 again",
+                      order[first:] == [1, 2, 3, 4, 5, 0], order))
+    pend = _toc_pending(m)
+    errs = {n: [round(pend.get(n, {}).get(o, 99.) - TOC_TRUE[n][a], 4)
+                for a, o in enumerate(TOC_OPTS)] for n in TOC_TRUE}
+    # A contact is read off the motors' step counts, so X and Y come back in
+    # steps: every error here is a multiple of 0.00125mm, and the printer's
+    # own saved offsets are multiples of 0.00625. One step is the tolerance.
+    checks.append(chk("stages the offsets the nozzles really have (one step)",
+                      all(abs(e) <= 0.00625 for v in errs.values() for e in v),
+                      "staged minus true: %s" % errs))
+    checks.append(chk("reaches SAVE_CONFIG", bool(_marks(tr, "save_config")),
+                      "marks %d" % len(_marks(tr, "save_config"))))
+    visits = brush_visits(tr)
+    checks.append(chk("brushes every measurement, crash detection off",
+                      len(visits) == 7 and not any(v["crash_active"]
+                                                   for v in visits),
+                      [(v["tool"], v["crash_active"]) for v in visits]))
+    start = visits[0]["start"] if visits else len(tr)
+    low = [(e["x"], e["y"], e["z"]) for e in tr[start:]
+           if e.get("kind") == "move" and e["z"] < 25.
+           and (abs(e["x"] - TOC_PIN[0]) > 15 or abs(e["y"] - TOC_PIN[1]) > 15)]
+    checks.append(chk("below Z25 only over the pin", not low,
+                      "%d moves: %s" % (len(low), low[:5])))
+    names = ["extruder"] + ["extruder%d" % n for n in TOC_TRUE] + ["heater_bed"]
+    hs = m.query({h: ["target"] for h in names})
+    on = {h: hs.get(h, {}).get("target") for h in names
+          if hs.get(h, {}).get("target")}
+    checks.append(chk("every heater off at the end", not on, on or "all 0"))
+    return checks
+
+
+sc_tool_offsets.mutation = TOC_NO_RESTART
+
+
+def sc_tool_offsets_drift(m):
+    """The pin moves 0.0005mm a touch, ~0.1mm over the run: T0's second
+    measurement must show it, and nothing may be staged or saved."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    _toc_setup(m)
+    m.g("SIM_CALPIN DRIFT_Z=0.0005")
+    st, said = m.g("CALIBRATE_TOOL_OFFSETS", 1800, expect="any")
+    tr = m.trace()
+    checks.append(chk("reports the drift and saves nothing",
+                      st == "ok" and "T0 drifted" in said
+                      and "NOTHING SAVED" in said,
+                      [l for l in said.splitlines() if l.startswith("!!")][:4]))
+    checks.append(chk("stages nothing", not _toc_pending(m), _toc_pending(m)))
+    checks.append(chk("no SAVE_CONFIG", not _marks(tr, "save_config"), ""))
+    return checks
+
+
+sc_tool_offsets_drift.mutation = TOC_NO_RESTART
+
+
+def sc_tool_offsets_fail(m):
+    """T3's nozzle misses the pin, so the run stops at T3 with T1 and T2
+    already measured. Nothing may be staged and no tool's live offset may
+    change: the version it replaced applied and staged each tool as it went,
+    so a stop left T1 and T2 changed and waiting for the next SAVE_CONFIG --
+    Mainsail's Z-offset Save included."""
+    checks = [chk("startup", m.ready(), m.info.get("state_message", "")[:200])]
+    if not m.ready():
+        return checks
+    true = dict(TOC_TRUE)
+    true[3] = (9.0, -0.50, 0.06)
+    before = _toc_live(m)
+    _toc_setup(m, true)
+    st, said = m.g("CALIBRATE_TOOL_OFFSETS", 1800, expect="any")
+    checks.append(chk("stops at T3", st == "error" and "missed" in said,
+                      "%s: %s" % (st, said.strip().splitlines()[-1:])))
+    checks.append(chk("a failed run stages nothing", not _toc_pending(m),
+                      _toc_pending(m)))
+    after = _toc_live(m)
+    checks.append(chk("no live offset changed", after == before,
+                      {n: (before[n], after[n]) for n in before
+                       if before[n] != after[n]}))
+    m.g("TURN_OFF_HEATERS")
+    return checks
+
+
+sc_tool_offsets_fail.mutation = TOC_NO_RESTART
+# The miss is the fault this scenario injects; any other problem still counts.
+sc_tool_offsets_fail.expected_log = r"missed the calibration pin"
 
 
 WIPE_CALL = "      STOP_TOOL_PROBE_CRASH_DETECTION\n      _WIPE_NOZZLE\n"
@@ -1417,6 +1597,14 @@ SCENARIOS = {
     "pause_dialogs": (sc_pause_dialogs, [("candidate", None, "pass"),
                                          ("baseline", PRE_EMULATOR, "bug")]),
     "pickup_wipe": (sc_pickup_wipe, [("candidate", None, "pass")]),
+    "tool_offsets": (sc_tool_offsets, [("candidate", None, "pass")]),
+    "tool_offsets_drift": (sc_tool_offsets_drift,
+                           [("candidate", None, "pass")]),
+    "tool_offsets_fail": (sc_tool_offsets_fail, [("candidate", None, "pass")]),
+    # The macro it replaced: a stop at T3 leaves T1 and T2 staged.
+    "tool_offsets_fail_neg_old_macro": (negative(
+        sc_tool_offsets_fail, "a failed run stages nothing", TOC_OLD_MACRO),
+        [("candidate", None, "pass")]),
     # The pickup wipe as first installed: down to Z10 at the brush.
     "pickup_wipe_neg_z_move": (negative(
         sc_pickup_wipe, "the wipe is at max_z (540), with no Z move",
@@ -1461,6 +1649,7 @@ def run_scenario(name, variant, ref, expect="pass"):
     m = None
     try:
         m = Machine(tag, tree, getattr(fn, "mutation", None))
+        m.expected_log = getattr(fn, "expected_log", None)
         res["checks"] = fn(m)
         res["steps"] = m.steps
     except Exception as e:  # noqa: BLE001 -- recorded, the run goes on
@@ -1472,7 +1661,8 @@ def run_scenario(name, variant, ref, expect="pass"):
             m.close(outdir)
     text = open(os.path.join(outdir, "klippy.log"), errors="replace").read() \
         if os.path.exists(os.path.join(outdir, "klippy.log")) else ""
-    res["log_problems"] = S.log_problems(text)
+    res["log_problems"] = unexpected(S.log_problems(text),
+                                     getattr(fn, "expected_log", None))
     for c in res.get("checks", []):
         print("    %-5s %s  -> %s" % (c["outcome"], c["check"],
                                       str(c["detail"])[:160]), flush=True)
