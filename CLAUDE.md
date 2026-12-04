@@ -85,6 +85,20 @@ knows what manual hooks to reapply.
   autoloader's -- a fresh install on a printer sliced in Bambu Studio wants
   the same two lines.
 
+  **`CANCEL_PRINT` in the same file**, 2026-12-03 (Mike: "fix the macro and
+  add cancel"). Its retract (`G1 E-1.0`) refused a cold nozzle with "Extrude
+  below minimum temp". That stopped the macro before `CANCEL_PRINT_BASE`, so
+  the print stayed paused. That is every material-check pause, which comes
+  before line 1 with nothing heated. Now the retract runs only when the
+  nozzle can extrude. `T0`, the safe move and `PARK_ON_COOLING_PAD` run only
+  when the printer is homed, and `T0` also needs the toolchanger `ready`.
+  - The text lives in `tests/update_compat/lib/printer_edits.py`. The
+    emulator tests it from there, and running that file against the config
+    directory made the edit on the printer.
+  - Pre-edit file: `macros.cfg.2026-12-03-*.bkp`.
+  - A fresh install wants the same guards in its own cancel macro, if the
+    autoloader's material check is on.
+
 - **`~/printer_data/config/autoloader/leds/leds.cfg`** (the user's own LED
   copy, which updates never touch) — `_SA_LED_ACTIVE` now lights the mounted
   nozzle white while `print_stats` reads `printing`, 2026-12-02. The same
@@ -605,6 +619,7 @@ is preserved in commits `0079f41` → `d48e0f2`.
 | `tests/update_compat/` | **The printer-software update, run off the printer.** A Debian 11 / Python 3.9 container (what the Voron runs) with the real Klipper host in file-output mode on the Voron's own config, real Moonraker with `sa_moonraker`, and real KlipperScreen on Xvfb with our panels installed by `post_update.sh`. It compares printer-dev against the working tree on the current and target versions, and on Klipper master. `run.ps1` on the PC; the only printer contact is a read-only `tar` of the config. Pinned versions in `versions.env`; what the test changes about the config is in `ADAPTATIONS` in `lib/scenarios.py`. See its README. **Stage `sim` is the emulator (2026-12-03):**
   - `lib/sa_filament_sim.py` models each path's filament, so the sensors and encoders follow real drive, selector, servo and extruder moves. It also models sensor-stopped blasts, the docked tool probes and the brush pressing Tap, and records every toolhead move.
   - `lib/sim.py` runs gcode prints and autoloader sequences against it on the Voron's current software. It checks things like "never travels through printed material" and "resumes on the tool it paused on".
+  - `lib/printer_edits.py` holds edits to the printer's own config (the guarded `CANCEL_PRINT`). The emulator applies them to its copy, and `python3 printer_edits.py ~/printer_data/config` makes them on the printer, with a `.bkp`. One copy of the text, so what was tested is what was installed.
   - A fix is proven as a difference: a tree from before it must reproduce the fault, and broken copies prove each check can fail.
   - `bash tests/update_compat/run.sh --no-pull sim[:name,...]` |
 | `docs/UPDATE_TEST.md` | What that test proved for the 2026-12 update: what passed on the target and current versions, what only hardware can show, and the update order with the test list for the real printer |
@@ -776,7 +791,7 @@ Single `[autoloader]` config section, single class instance, controls everything
 | `material_select_timeout` | 60 | Seconds a profile may sit on an *empty* path with no filament before it is wiped; 0 disables. A path whose entry sensor sees filament keeps its profile until removal or a manual change |
 | `flow_watch_window` | 50 | Flow watch (`FlowWatch` in autoloader.py): mm of commanded extrusion per judgement of the mounted tool's encoder against its extruder, during a print only. Mike, 2026-12-03: "track run out and filament clogs" |
 | `flow_watch_warn` | 0.80 | Below this fraction, a console warning and `flow_alert`. Healthy tools measured 0.94-1.01; T5's slip read 0.24 |
-| `material_check` | pause | At print start, the file's per-tool materials against the loaded paths. Runs on every `SDCARD_PRINT_FILE` (Mainsail, KlipperScreen and Moonraker's queue alike), BEFORE a line of the file runs. Each tool the file uses is read from BambuStudio's `; filament:` header and `; filament_type =`, or PrusaSlicer/Orca's `; filament used [mm] =` at the end. It is compared with what its path holds by family (PLA = PLA+ = PLA Matte; ASA != ABS). Reads only the file's first 512KB and last 256KB. **`pause`** pauses before line 1, with nothing heated, and puts the reason and what to do on every screen. A wrong or empty channel never fails the print (Mike, 2026-12-03); RESUME at once prints as it is. A resume after anything moved in that pause does not drive back to the position saved before homing. `warn` prints with a console warning; `off`. The old `stop` reads as `pause`. Mike, 2026-12-02: an ASA file started on PLA "should have flagged that" |
+| `material_check` | pause | At print start, the file's per-tool materials against the loaded paths. Runs on every `SDCARD_PRINT_FILE` (Mainsail, KlipperScreen and Moonraker's queue alike), BEFORE a line of the file runs. Each tool the file uses is read from BambuStudio's `; filament:` header and `; filament_type =`, or PrusaSlicer/Orca's `; filament used [mm] =` at the end. It is compared with what its path holds by family (PLA = PLA+ = PLA Matte; ASA != ABS). Reads only the file's first 512KB and last 256KB. **`pause`** pauses before line 1, with nothing heated, and puts the reason and what to do on every screen. A wrong or empty channel never fails the print (Mike, 2026-12-03); RESUME at once prints as it is. The dialog also offers CANCEL, which runs `CANCEL_PRINT`; nothing has printed yet, so one tap is safe. The flow watch's dialogs, which come up mid-print, have no CANCEL. Cancelling from a cold pause needs the guarded cancel macro (see One-Time Manual Edits). A resume after anything moved in that pause does not drive back to the position saved before homing. `warn` prints with a console warning; `off`. The old `stop` reads as `pause`. Mike, 2026-12-02: an ASA file started on PLA "should have flagged that" |
 | `flow_watch_pause` | 0.50 | Below this twice running, PAUSE, with a dialog on every screen -- "roll ran out" (entry clear, offering PURGE TAIL) or "not feeding" (grip, clog, drag, offering RESUME). 0 never pauses. Net-retracting samples count on neither side: the encoder has no direction |
 | `cooling_pad_enabled` | True | Call `PARK_ON_COOLING_PAD` after load/unload |
 | `clean_nozzle_enabled` | True | Call `SA_CLEAN_NOZZLE` before parking |

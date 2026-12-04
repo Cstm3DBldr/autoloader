@@ -250,8 +250,15 @@ as one material; ASA and ABS do not. A tool the print needs with the wrong
 material, or with nothing loaded, **pauses the print before anything
 heats**. A dialog on every screen says what is wrong and what to do, for
 example "Swap T0 to ASA, then RESUME". Swap the filament and `RESUME`, or
-`RESUME` at once to print with what is loaded. The print is never failed
-for it.
+`RESUME` at once to print with what is loaded, or press CANCEL to stop it
+there. The print is never failed for it.
+
+CANCEL runs the printer's own `CANCEL_PRINT`. Nothing is hot at this point
+and, after a restart, nothing is homed, so that macro must skip its retract
+when the nozzle is cold and its moves when the printer is not homed.
+Otherwise the cancel stops on "Extrude below minimum temp" and the print
+stays paused. Many stock cancel macros retract unconditionally; see the
+guarded version in `tests/update_compat/lib/printer_edits.py`.
 
 ### Status and diagnostics
 

@@ -369,12 +369,16 @@ class MaterialCheck:
         todo = todo[:1].upper() + todo[1:]
         gcmd.respond_info(
             "SA: PAUSED before the print's first line — material check: %s. "
-            "%s, then RESUME, or RESUME now to print as it is."
-            % ("; ".join(bad), todo))
+            "%s, then RESUME, or RESUME now to print as it is, or "
+            "CANCEL_PRINT." % ("; ".join(bad), todo))
+        # CANCEL here and not in the flow watch's dialogs: nothing has printed
+        # yet, so a mis-tap costs nothing. Mid-print, beside RESUME, it would
+        # end hours of work in one tap -- a prompt button asks no questions.
         owner.show_dialog(
             "Print paused: material check", detail,
             "%s, then RESUME. Or RESUME now to print as it is." % todo,
-            [("RESUME", "RESUME", "primary")])
+            [("RESUME", "RESUME", "primary"),
+             ("CANCEL", "CANCEL_PRINT", "error")])
 
     @staticmethod
     def family(name):

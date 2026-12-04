@@ -291,6 +291,18 @@ the print, runout/clog/slipage should do the same thing").
 - Emulator baselines are now pinned by commit (`PRE_EMULATOR`,
   `REFUSING_CHECK` in `sim.py`), so they stay put as printer-dev moves.
 
+**Later: CANCEL** (Mike: "fix the macro and add cancel").
+- The material-check dialog offers CANCEL. The mid-print dialogs don't.
+- The printer's `CANCEL_PRINT` in `macros.cfg` retracted unconditionally, so
+  from any cold pause it errored and left the print paused. That included
+  the print screens' own cancel buttons. It is now guarded. The text is in
+  `tests/update_compat/lib/printer_edits.py`, which the emulator tests and
+  which made the edit on the printer.
+- Emulator: the three generated cfgs are now made by each tree's own
+  `generate.py` from the printer's saved answers, as post_update does.
+  Copying the printer's had tied older baselines to today's options:
+  b8fdaf4 refused to start on `material_check: pause`.
+
 Next are the machine checks in TODO.md, once Mike allows motion.
 
 ## Where things stand — 2026-10-11

@@ -422,6 +422,22 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         the shuttle. At line 1 the file has not yet picked one up, so a
         material-check pause with every tool docked cannot be resumed;
         cancel and start it again. This printer always ends with T0 mounted.
+      - **CANCEL, 2026-12-03** (Mike: "fix the macro and add cancel"):
+        - The dialog offers CANCEL (`CANCEL_PRINT`). The flow watch's
+          dialogs don't: one tap mid-print would end hours of work.
+        - Cancelling from this pause never worked. The printer's
+          `CANCEL_PRINT` retracted first, the nozzle is cold, and Klipper
+          refused: "Extrude below minimum temp", print still paused. This
+          applied from Mainsail's and the touchscreen's cancel buttons too.
+        - The macro is now guarded (CLAUDE.md, One-Time Manual Edits).
+        - Emulator `cancel_paused`, every check passes:
+          - unhomed and cold: ends the print with no retract, dialog closed;
+          - homed and cold: ends it and parks on the pad;
+          - hot mid-print: ends it, retracts 1mm, heaters off, parks.
+          - The negative control, with the retract unguarded, reproduces the
+            error.
+        - *Done when:* on the machine, press CANCEL in the 3dbenchy_ASA
+          pause and the print reads cancelled.
 - [ ] **Re-measure all six toolheads on one method.** Step 12 works and the
       code now uses its per-path figures, so the stale 50.0 defaults no longer
       decide anything. But the six stored sets were taken three different ways:
