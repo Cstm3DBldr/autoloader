@@ -446,6 +446,15 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         - Fix: the dialog now comes 2s after the pause (`SHOW_DELAY`).
           Mid-print dialogs are unaffected: with the print screen already
           open, KlipperScreen goes back to it instead of removing dialogs.
+        - **CONFIRMED on the machine, 2026-12-03:**
+          - 22:48: KlipperScreen switched screens at 46.2, showed the dialog
+            at 48.1, and kept it. Mike: "it shows on the touchscreen now".
+          - The guarded cancel macro, from a cold, unhomed pause, both
+            times: print `cancelled`, no error, nothing moved, dialog
+            closed. Mainsail's CANCEL at 22:48:04; the touchscreen's at
+            22:49:40.
+        - Still unseen: the swap in the pause, then RESUME (needs an ASA
+          roll), and CANCEL from a homed pause, which parks on the pad.
 - [ ] **Re-measure all six toolheads on one method.** Step 12 works and the
       code now uses its per-path figures, so the stale 50.0 defaults no longer
       decide anything. But the six stored sets were taken three different ways:
