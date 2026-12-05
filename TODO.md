@@ -237,6 +237,33 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
           - Offsets do not need to be near zero for print quality; stale
             ones were the problem.
           - Any mechanical change means a full run afterwards.
+      - **Third run, 2026-12-05 00:47, full `SAVE=0`**, after Mike adjusted
+        T0-T5. QGL started 1.0 out of level (the gantry was handled with the
+        motors off) and passed on retry 2. It **stopped at T5** on the
+        pin's Y- face. Nothing staged, heaters off, Z lifted to 27.
+        - **The -X face creep is gone:** spread 0.0375-0.05 for every tool,
+          where it reached 0.175 before.
+        - **New: T3's and T5's Y- touches jump around** rather than creep.
+          T5 flips between ~337.60 and ~337.76; T3 spread 0.24. Every other
+          tool is under 0.04 on that face. That points to something soft
+          on the back side of those two nozzles: a string, ooze or a sock
+          edge.
+        - **Offsets now (before):**
+          - T1 +0.513 -1.506 +0.470 (+0.531 -1.306 +0.243)
+          - T2 +0.913 -0.806 +0.255 (+0.875 -0.719 +0.413)
+          - T3 +0.263 -0.463 +0.018 (+0.344 -0.431 +0.013)
+          - T4 +0.869 -1.325 +0.128 (+0.950 -1.238 +0.093)
+          - T5 failed (-0.058 in Z before)
+          The spread did not shrink, and T1 is worse. The pin, read in the
+          carriage's own X/Y, puts T0's nozzle about 0.17 toward -Y, where
+          centering wanted about 0.87 toward +Y. On T4 and T0, the
+          attachment adjustment moves the nozzle up and toward -Y together.
+        - **The pin top in a T0-homed frame read 7.8575, against 8.0425 on
+          12-04.** Either the pin moved, or T0's adjustment changed where its
+          Tap triggers. If it was Tap, T0's first layer now prints about
+          0.18 higher. Asked Mike; watch the next first layer.
+        - **Recommended:** stop adjusting mechanically, look at T3 and T5's
+          nozzles, then run SAVE=0, then the real run.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.
