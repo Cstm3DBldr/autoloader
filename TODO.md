@@ -264,6 +264,29 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
           0.18 higher. Asked Mike; watch the next first layer.
         - **Recommended:** stop adjusting mechanically, look at T3 and T5's
           nozzles, then run SAVE=0, then the real run.
+        - **CORRECTION, from the fourth run:** pin Z cannot be compared
+          across runs homed with different tools. Homing sets Z with the
+          mounted tool plus its saved offset. Run 4 homed with T5 and read
+          8.067. The "T0 first layer 0.18 higher" was not evidence.
+      - **Fourth run, 2026-12-05 01:23, full `SAVE=0`, nothing changed
+        (Mike: "is it more consistent now?"). No.** QGL passed on retry 1
+        (0.030 -> 0.0075). **Stopped at T1** on the Y- face. Nothing staged,
+        heaters off, Z lifted to 27.5.
+        - **The pin walks in +Y.** Its Y center as T0 reads it, per run:
+          341.769, 341.794, 341.963, 342.181. That is +0.22 between runs 3
+          and 4 with nothing changed, against 0.025 between runs 1 and 2.
+          X stays within 0.04 (230.144-230.188).
+        - Within run 4, T0's Y- face stepped 338.538 -> 338.688 between
+          two touches. T1's Y- face walked 336.94 -> 337.25 over 11
+          touches. Its other faces were steady (X- 0.04, X+ 0.012, Z
+          0.003).
+        - T0's apparent Y diameter went 7.19 (run 2) -> 6.96 (run 4).
+        - **The calibration sensor itself is moving under the touches**,
+          now in Y. The -X creep seen earlier stopped after Mike went over
+          the hardware.
+        - **The pin must sit solid before any run is worth saving:** its
+          mount tight, and it returns to the same rest position after
+          each touch.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.
