@@ -319,7 +319,45 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
             (toolchanger.cfg arms it on every change), not a macro bug.
           - **Still to fix in the macro:** refuse `TEMP` below 40.
             TEMPERATURE_WAIT's MAXIMUM is TEMP+2, so a target below the
-            nozzle's resting temperature would wait forever.
+            nozzle's resting temperature would wait forever. DONE below.
+      - **SAVED 2026-12-05 02:45: `CALIBRATE_TOOL_OFFSETS TEMP=40 REPEAT=2`
+        (Mike: "run it").** It ran all 13 measurements and every check
+        passed.
+        - T0 drift: X-0.006 Y-0.006 after pass 1, X-0.006 Y+0.025 after
+          pass 2.
+        - Pickup-to-pickup spread was at most 0.019, except T3 X at 0.0375.
+          T3's pass 2 needed the run's only other retry: its -X face crept
+          +0.11 cold, so the creep is reduced but not gone.
+        - Saved, with Klipper's backup `printer-20261205_024520.cfg`:
+
+          | tool | X | Y | Z | was |
+          |---|---|---|---|---|
+          | T1 | +0.503125 | -1.459375 | +0.453750 | +0.575 / -1.481 / +0.365 |
+          | T2 | +0.943750 | -0.825000 | +0.261250 | +0.906 / -0.763 / +0.418 |
+          | T3 | +0.312500 | -0.534375 | +0.017500 | +0.369 / -0.463 / +0.070 |
+          | T4 | +0.918750 | -1.446875 | +0.130000 | +0.863 / -1.469 / +0.250 |
+          | T5 | +1.068750 | -0.753125 | -0.010000 | +1.094 / -0.675 / -0.025 |
+
+        - **The save shut the Manta down.** SAVE_CONFIG came milliseconds
+          after TURN_OFF_HEATERS. That only sets targets, and each heater
+          sends its 0 on its next tick. The host restarted first, and the
+          board, still driving the bed at 60C with no host, shut itself
+          down: "Can not update MCU 'mcu' config as it is shutdown". The
+          save itself had already completed.
+          - Recovered with FIRMWARE_RESTART; the new offsets loaded.
+          - **Fixed:** `G4 P3000` + `M400` before SAVE_CONFIG (CAL_SAVE_NEW,
+            plus an upgrade edit). The render test now requires 2s or more
+            of real time between heaters off and the save. The no-pause
+            version is caught.
+        - **`TEMP` below 40 now refused** (CAL_TEMP_NEW, plus an upgrade
+          edit).
+        - A marker for one of those upgrade edits first spanned a line
+          break, so apply() would have refused on every printer, with
+          nothing written. A new test checks every edit's marker is in its
+          own new text and not its old one.
+        - **Still to do:** a print with the new offsets, watching
+          T1 -> T0 (the mushroom), T0/T1 X/Y, and T0's first layer. Then
+          decide whether TEMP=40 becomes the default.
         - **The adjust screws, from the shuttle STL (DragonBurner.stl):**
           the bores are at X +-17.4 (34.8 apart), axes 30 degrees from
           horizontal. M3 x 0.5: per turn the tip moves 0.25 vertical and

@@ -118,6 +118,15 @@ knows what manual hooks to reapply.
     tested by `tests/test_calibrate_tool_offsets.py` and the emulator's
     `tool_offsets*` scenarios.
   - Pre-edit file: `calibrate-offsets.cfg.2026-12-04-232556.bkp`.
+  - Later edits from the same file, each with its own `.bkp`:
+    - the bed is heated and soaked before G28/QGL (2026-12-04);
+    - `TEMP` below 40 is refused, and there is a 3s pause before
+      SAVE_CONFIG (2026-12-05). Without the pause, the save shut down the
+      Manta while it was still driving the bed.
+  - **Run it cold:** `CALIBRATE_TOOL_OFFSETS TEMP=40 REPEAT=2`. At 150C the
+    pin touches crept by up to 0.31mm. Cold, with brushed nozzles, they
+    repeat within 0.0125. First saved this way 2026-12-05 02:45; TODO.md
+    has the table.
 
 - **`~/printer_data/config/autoloader/leds/leds.cfg`** (the user's own LED
   copy, which updates never touch) — `_SA_LED_ACTIVE` now lights the mounted

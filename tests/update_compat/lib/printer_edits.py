@@ -143,6 +143,48 @@ gcode:
     SAVE_CONFIG
 """
 
+CAL_TEMP_MARKER = "TEMP=%d is below 40"
+
+# Each step waits for the nozzle between TEMP-1 and TEMP+2, so a TEMP under
+# the nozzle's resting temperature would wait forever (2026-12-05, found
+# while running TEMP=40 cold, which is safe: docked nozzles sit near 28C).
+CAL_TEMP_OLD = """\
+    {% if temp > 200 %}
+      { action_raise_error("CALIBRATE_TOOL_OFFSETS: TEMP=%d would ooze onto the sensor. 150 is the default." % temp) }
+    {% endif %}
+"""
+
+CAL_TEMP_NEW = CAL_TEMP_OLD + """\
+    {% if temp < 40 %}
+      { action_raise_error("CALIBRATE_TOOL_OFFSETS: TEMP=%d is below 40. Each nozzle is held between TEMP-1 and TEMP+2, so it would wait forever to cool that far. TEMP=40 measures cold." % temp) }
+    {% endif %}
+"""
+
+CAL_SAVE_MARKER = "left driving a heater with no host"
+
+# As installed until 2026-12-05: SAVE_CONFIG came milliseconds after
+# TURN_OFF_HEATERS. That only sets targets; each heater sends its 0 to its
+# board on its next tick. The restart came first, and the Manta, still
+# driving the bed at 60C with no host, shut itself down ("Can not update MCU
+# 'mcu' config as it is shutdown"; the save itself had gone through).
+CAL_SAVE_OLD = """\
+    {% for n in [0] + new.keys()|list %}
+    TEMPERATURE_WAIT SENSOR={printer['tool T%d' % n].extruder} MAXIMUM=60
+    {% endfor %}
+    SAVE_CONFIG
+"""
+
+CAL_SAVE_NEW = """\
+    {% for n in [0] + new.keys()|list %}
+    TEMPERATURE_WAIT SENSOR={printer['tool T%d' % n].extruder} MAXIMUM=60
+    {% endfor %}
+    # Real time for every heater to send its 0 before the restart, or a board
+    # left driving a heater with no host shuts itself down (2026-12-05).
+    G4 P3000
+    M400
+    SAVE_CONFIG
+"""
+
 CAL_BED_MARKER = "the bed is soaked BEFORE leveling"
 
 # As first installed (2026-12-04 23:25): the bed was only switched on, the
@@ -256,10 +298,7 @@ gcode:
         { action_raise_error("CALIBRATE_TOOL_OFFSETS: TOOLS=%s, but T%d is %s." % (tools|join(','), n, 'the reference every tool is measured against' if n == 0 else 'not a tool on this printer')) }
       {% endif %}
     {% endfor %}
-    {% if temp > 200 %}
-      { action_raise_error("CALIBRATE_TOOL_OFFSETS: TEMP=%d would ooze onto the sensor. 150 is the default." % temp) }
-    {% endif %}
-    {% set seq = [[0, 'locate']] %}
+""" + CAL_TEMP_NEW + """    {% set seq = [[0, 'locate']] %}
     {% for p in range(repeat) %}
       {% for n in tools %}
         {% set _ = seq.append([n, 'offset']) %}
@@ -426,11 +465,7 @@ gcode:
     RESPOND MSG="CALIBRATE_TOOL_OFFSETS: every check passed. SAVE=0, so nothing was saved."
     {% else %}
     RESPOND MSG="CALIBRATE_TOOL_OFFSETS: every check passed. Saving once the nozzles are below 60C, then SAVE_CONFIG restarts Klipper."
-    {% for n in [0] + new.keys()|list %}
-    TEMPERATURE_WAIT SENSOR={printer['tool T%d' % n].extruder} MAXIMUM=60
-    {% endfor %}
-    SAVE_CONFIG
-    {% endif %}
+""" + CAL_SAVE_NEW + """    {% endif %}
 """
 
 EDITS = [
@@ -451,6 +486,13 @@ EDITS = [
     # A fresh install already has it, from CAL_NEW above.
     ("Toolchanger/calibrate-offsets.cfg", CAL_BED_MARKER, CAL_BED_LATE,
      CAL_BED_FIRST),
+    # TEMP below the nozzle's resting temperature waited forever (2026-12-05).
+    ("Toolchanger/calibrate-offsets.cfg", CAL_TEMP_MARKER, CAL_TEMP_OLD,
+     CAL_TEMP_NEW),
+    # SAVE_CONFIG straight after TURN_OFF_HEATERS shut the Manta down with
+    # the bed still being driven (2026-12-05).
+    ("Toolchanger/calibrate-offsets.cfg", CAL_SAVE_MARKER, CAL_SAVE_OLD,
+     CAL_SAVE_NEW),
 ]
 
 

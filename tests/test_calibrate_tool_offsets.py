@@ -245,6 +245,13 @@ def test_defaults_measure_every_tool_and_save():
     assert [p["SENSOR"] for p in waits] == [
         "extruder"] + ["extruder%d" % n for n in range(1, 6)], waits
     assert seq.index("TURN_OFF_HEATERS") < seq.index("SAVE_CONFIG")
+    # Real time between heaters off and the restart, or a board still driving
+    # a heater shuts itself down (the Manta, 2026-12-05).
+    off = len(seq) - 1 - seq[::-1].index("TURN_OFF_HEATERS")
+    tail = m.out[off:]
+    dwell = sum(int(p.get("P", 0)) for c, p in tail if c == "G4")
+    assert dwell >= 2000, tail
+    assert [c for c, p in tail].index("M400") < len(tail) - 1, tail
     assert not m.errors(), m.errors()
     table = [msg for t, msg in m.msgs if msg.startswith(
         "CALIBRATE_TOOL_OFFSETS T1:")]
@@ -346,6 +353,7 @@ def test_refuses_bad_arguments_and_a_running_print():
             ("CALIBRATE_TOOL_OFFSETS TOOLS=0,1", {}, "the reference"),
             ("CALIBRATE_TOOL_OFFSETS TOOLS=1,9", {}, "not a tool"),
             ("CALIBRATE_TOOL_OFFSETS TEMP=230", {}, "ooze"),
+            ("CALIBRATE_TOOL_OFFSETS TEMP=30", {}, "below 40"),
             ("CALIBRATE_TOOL_OFFSETS REPEAT=0", {}, "nothing to measure"),
             ("CALIBRATE_TOOL_OFFSETS", {"state": "paused"}, "a print is"),
     ):
@@ -408,6 +416,22 @@ def test_edits_apply_once_with_one_backup(tmp=None):
             f.write(first)
         assert printer_edits.apply(d) == ["Toolchanger/calibrate-offsets.cfg"]
         assert open(cal).read() == text
+        # So is a copy from before the save pause (2026-12-05).
+        no_pause = text.replace(printer_edits.CAL_SAVE_NEW,
+                                printer_edits.CAL_SAVE_OLD)
+        assert no_pause != text
+        with open(cal, "w") as f:
+            f.write(no_pause)
+        assert printer_edits.apply(d) == ["Toolchanger/calibrate-offsets.cfg"]
+        assert open(cal).read() == text
+        # So is a copy from before the TEMP floor (2026-12-05).
+        no_floor = text.replace(printer_edits.CAL_TEMP_NEW,
+                                printer_edits.CAL_TEMP_OLD)
+        assert no_floor != text
+        with open(cal, "w") as f:
+            f.write(no_floor)
+        assert printer_edits.apply(d) == ["Toolchanger/calibrate-offsets.cfg"]
+        assert open(cal).read() == text
         # A file that changed underneath: nothing is written at all.
         with open(cal, "w") as f:
             f.write("[tools_calibrate]\n" + printer_edits.CAL_RETRY_OLD)
@@ -420,6 +444,16 @@ def test_edits_apply_once_with_one_backup(tmp=None):
     finally:
         shutil.rmtree(d)
 
+
+
+def test_every_edit_marker_is_in_its_new_text_and_not_its_old():
+    # apply() skips an edit whose marker is already in the file. A marker that
+    # is not in its own new text never reads as done, so apply() refuses on
+    # every printer: the save-pause marker first spanned a line break
+    # (2026-12-05). One in the old text would skip the edit forever.
+    for rel, marker, old, new in printer_edits.EDITS:
+        assert marker in new, (rel, marker)
+        assert marker not in old, (rel, marker)
 
 if __name__ == "__main__":
     failed = 0
