@@ -204,6 +204,39 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
           - **Needs a look at T4 before the next run.**
         - Left the machine homed, T4 mounted, every heater off, Z lifted to
           27 clear of the pin.
+      - **Second run, 2026-12-05 00:07, `TOOLS=4,5 SAVE=0`**, after Mike
+        adjusted T4's toolhead attachment (its nozzle was tight). It ran to
+        the end and stopped at the drift check: "T0 drifted 0.0437mm (limit
+        0.030)", NOTHING SAVED, heaters off.
+        - **The bed-first order worked on the machine:** soak 300s, then QGL
+          passed on retry 3 at 0.005. It took 6 retries the night before.
+        - **T4 after the adjustment:** X+0.9500 Y-1.2375 Z+0.0925. The saved
+          values are X+0.8625 Y-1.4688 Z+0.2500. Raw touches against the
+          night before: the nozzle moved about +0.19 in Y and is 0.075
+          higher.
+        - **T5:** X+1.0375 Y-0.6875 Z-0.0575, within 0.06 of its saved
+          values. It printed well.
+        - **The creep is at the calibration pin, not T4.** In T0's closing
+          check, the pin's -X face went 226.525 to 226.700 over 15 touches,
+          rising each time. Its +X face held at 233.70-233.725. Every tool
+          shows this on the -X face (T0, T4, T5; T2 and T3 the night
+          before), and retries add touches. That face is what made T0 read
+          0.044 X of "drift". **Check the pin for plastic, especially its
+          -X side, and that its mount is tight, before the next run.**
+          Until then, X measurements carry about +-0.05.
+        - **Mike asked whether to adjust T0 to match.** Every other nozzle
+          sits -X and +Y of T0 (X +0.34..+1.04, Y -0.43..-1.31), so T0 is
+          the outlier. In Z the others range from 0.06 above T0 to 0.41
+          below it.
+          - Moving T0's nozzle about 0.7 -X, 0.87 +Y and 0.18 down would put
+            it in the middle of the group. Every tool would then be within
+            +-0.35 X, +-0.44 Y and +-0.24 Z, against 1.04 / 1.31 / 0.41
+            today. That is one adjustment instead of five.
+          - The first layer should hold, because Tap homes with T0's own
+            nozzle, but a print has to confirm it.
+          - Offsets do not need to be near zero for print quality; stale
+            ones were the problem.
+          - Any mechanical change means a full run afterwards.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.
