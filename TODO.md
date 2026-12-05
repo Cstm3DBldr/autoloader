@@ -298,6 +298,28 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
           then `CALIBRATE_TOOL_OFFSETS REPEAT=2 SAVE=0`. Clean touches and a
           small pickup-to-pickup spread mean the seats were the cause. Creep
           on fully seated tools points back at the pin.
+        - **SETTLED by the fifth run, 2026-12-05 01:50: `TOOLS=1,5 TEMP=40
+          SAVE=0`, cold nozzles, every nozzle brass-brushed by Mike first.**
+          Every face of T0, T1 and T5 repeated within 0-0.0125 (one or two
+          motor steps), with no retries anywhere. The T0 check, after a
+          dock and re-pickup, read X+0.0125 Y0 Z-0.005. Every check passed.
+          - The same tools crept up to 0.31 when hot, so **the creep was
+            heat or plastic on the nozzles, not the seats or the pin**.
+            Brushing and going cold happened together, so this run cannot
+            tell which.
+          - T1 cold, against run 3 hot: X +0.0125, Y +0.0375, Z -0.0175.
+            Relative offsets barely move with temperature on these
+            identical hotends.
+          - T1 +0.525 -1.4688 +0.4525; T5 +1.0813 -0.7625 -0.005.
+          - The bed was off for the measurements. Mike lifted T1 off the
+            shuttle during the soak, which tripped crash detection, and its
+            handler (M84 + TURN_OFF_HEATERS, Toolchanger/tool_detection.cfg)
+            runs from a timer alongside the macro. Crash detection staying
+            armed after a tool change is this printer's normal state
+            (toolchanger.cfg arms it on every change), not a macro bug.
+          - **Still to fix in the macro:** refuse `TEMP` below 40.
+            TEMPERATURE_WAIT's MAXIMUM is TEMP+2, so a target below the
+            nozzle's resting temperature would wait forever.
         - **The adjust screws, from the shuttle STL (DragonBurner.stl):**
           the bores are at X +-17.4 (34.8 apart), axes 30 degrees from
           horizontal. M3 x 0.5: per turn the tip moves 0.25 vertical and
