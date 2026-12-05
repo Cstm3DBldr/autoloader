@@ -160,6 +160,50 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
         **To run it:** `python3 ~/autoloader/tests/update_compat/lib/printer_edits.py ~/printer_data/config`
         (backs up first), RESTART, then `CALIBRATE_TOOL_OFFSETS SAVE=0`
         once to read the table, then the real run. Clear the bed.
+      - **INSTALLED 2026-12-04 23:25, first run `SAVE=0` 23:26 (Mike: "install
+        it and run SAVE=0").** Pre-edit file:
+        `calibrate-offsets.cfg.2026-12-04-232556.bkp`. Stopped at step 5 of
+        7, T4, on "Probe samples exceed samples_tolerance". **Nothing was
+        staged** and T1's live offsets were unchanged (checked after), so the
+        stop worked as designed.
+        - **QGL took 6 of its 8 retries** (range 0.4575, 0.0825, 0.0125,
+          0.010, 0.010, 0.0375, then 0.0075). The bed had only been switched
+          on, and the gantry was leveled while it warmed from 26C; the
+          M190 and the soak came after. **Fixed in the repo the same
+          evening:** the bed now reaches temperature and soaks before
+          G28/G32. This is `CAL_BED_FIRST` in printer_edits.py, plus an
+          upgrade edit for the copy already on the printer. The new render
+          test `test_bed_is_hot_and_soaked_before_leveling` catches the
+          first version.
+        - **T1-T3 measured (mm), against the saved values:**
+
+          | tool | X | Y | Z |
+          |---|---|---|---|
+          | T1 saved | +0.5750 | -1.4813 | +0.3650 |
+          | T1 now | +0.5312 | -1.3062 | +0.2425 |
+          | T2 saved | +0.9062 | -0.7625 | +0.4175 |
+          | T2 now | +0.8750 | -0.7188 | +0.4125 |
+          | T3 saved | +0.3687 | -0.4625 | +0.0700 |
+          | T3 now | +0.3438 | -0.4313 | +0.0125 |
+
+          - **T1 is what Mike saw in the print:** Z 0.12 lower and Y
+            0.175 more.
+          - T2 and T3 share an X -0.03 / Y +0.03-0.04 shift, which
+            suggests T0, the reference, has moved by about that much.
+        - **T4 creeps under repeated touches.** On the -Y face the contact
+          moved about +0.025mm per touch (336.72 to 336.87), so every
+          5-touch set spread more than 0.05, through all 3 retries. Its -X
+          face crept too: 227.4375 to 227.55, passing on a retry. Its +X
+          face was steady. T2 and T3 creep a little on the same faces, but
+          inside the tolerance; T0 and T1 are steady.
+          - Each push in +X/+Y needs a little more travel, as if T4 gives
+            way under it: a nozzle or hotend not tight, T4 not seated
+            firmly on the shuttle, or plastic on the tip being squashed.
+          - In one set the creep went back to 336.72 after the retry move,
+            which points to something elastic rather than plastic.
+          - **Needs a look at T4 before the next run.**
+        - Left the machine homed, T4 mounted, every heater off, Z lifted to
+          27 clear of the pin.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.

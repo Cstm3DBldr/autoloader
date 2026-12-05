@@ -368,6 +368,16 @@ def test_cold_bed_soaks_warm_bed_does_not():
     assert not m.cmds("M190") and not m.cmds("M140")
 
 
+def test_bed_is_hot_and_soaked_before_leveling():
+    # The first install leveled on a bed still warming from 26C: QGL took 6
+    # of its 8 retries (machine, 2026-12-04).
+    m = run(bed=22.0)
+    order = [c for c, p in m.out
+             if c in ("M190", "G28", "G32") or (c == "G4" and p.get("P") == "300000")]
+    assert order[:3] == ["M190", "G4", "G28"], order
+    assert order.index("G32") > order.index("G4"), order
+
+
 def test_edits_apply_once_with_one_backup(tmp=None):
     import shutil
     import tempfile
@@ -390,6 +400,14 @@ def test_edits_apply_once_with_one_backup(tmp=None):
         assert open(os.path.join(d, "Toolchanger", baks[0])).read().count(
             "APPLY_AND_SAVE_NEW_CALIBRATION_OFFSETS") == 1   # the original
         assert printer_edits.apply(d, backup=True) == []     # idempotent
+        # The copy first installed (bed heated after leveling) is upgraded.
+        first = text.replace(printer_edits.CAL_BED_FIRST,
+                             printer_edits.CAL_BED_LATE)
+        assert first != text
+        with open(cal, "w") as f:
+            f.write(first)
+        assert printer_edits.apply(d) == ["Toolchanger/calibrate-offsets.cfg"]
+        assert open(cal).read() == text
         # A file that changed underneath: nothing is written at all.
         with open(cal, "w") as f:
             f.write("[tools_calibrate]\n" + printer_edits.CAL_RETRY_OLD)

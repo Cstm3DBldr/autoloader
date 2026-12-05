@@ -143,6 +143,51 @@ gcode:
     SAVE_CONFIG
 """
 
+CAL_BED_MARKER = "the bed is soaked BEFORE leveling"
+
+# As first installed (2026-12-04 23:25): the bed was only switched on, the
+# gantry leveled while it warmed from 26C, and the wait came after. QGL
+# took 6 of its 8 retries on the machine, the range going 0.0125 -> 0.010
+# -> 0.010 -> 0.0375 -> 0.0075 as the bed moved under the probe.
+CAL_BED_LATE = """\
+    _TOC_RESET
+    {% if bed > 0 %}
+    M140 S{bed}
+    {% endif %}
+    G28
+    G32
+    G28
+    G90
+    G0 Z30 F3000
+    SET_HEATER_TEMPERATURE HEATER={printer['tool T0'].extruder} TARGET={temp}
+    {% if bed > 0 %}
+    M190 S{bed}
+    {% if cold_bed %}
+    RESPOND MSG="CALIBRATE_TOOL_OFFSETS: the bed started cold, soaking it {bed_soak}s"
+    G4 P{bed_soak * 1000}
+    {% endif %}
+    {% endif %}
+"""
+
+CAL_BED_FIRST = """\
+    _TOC_RESET
+    # Heat and soak the bed before homing: the bed is soaked BEFORE leveling,
+    # because a bed still warming moves under the probe.
+    {% if bed > 0 %}
+    M190 S{bed}
+    {% if cold_bed %}
+    RESPOND MSG="CALIBRATE_TOOL_OFFSETS: the bed started cold, soaking it {bed_soak}s before leveling"
+    G4 P{bed_soak * 1000}
+    {% endif %}
+    {% endif %}
+    G28
+    G32
+    G28
+    G90
+    G0 Z30 F3000
+    SET_HEATER_TEMPERATURE HEATER={printer['tool T0'].extruder} TARGET={temp}
+"""
+
 CAL_NEW = """\
 # ─────────────────────────────────────────────────────────────────
 # CALIBRATE_TOOL_OFFSETS, rewritten 2026-12-04 (Mike: "there should be a
@@ -224,24 +269,7 @@ gcode:
     {% set cold_bed = bed > 0 and printer.heater_bed.temperature < bed - 3 %}
     {% set minutes = (seq|length) * 3 + 5 + ((bed_soak / 60)|int if cold_bed else 0) %}
     RESPOND MSG="CALIBRATE_TOOL_OFFSETS: {seq|length} measurements, T0 then T{tools|join(', T')}{(' x%d' % repeat) if repeat > 1 else ''} then T0 again. About {minutes} minutes. The bed must be clear."
-    _TOC_RESET
-    {% if bed > 0 %}
-    M140 S{bed}
-    {% endif %}
-    G28
-    G32
-    G28
-    G90
-    G0 Z30 F3000
-    SET_HEATER_TEMPERATURE HEATER={printer['tool T0'].extruder} TARGET={temp}
-    {% if bed > 0 %}
-    M190 S{bed}
-    {% if cold_bed %}
-    RESPOND MSG="CALIBRATE_TOOL_OFFSETS: the bed started cold, soaking it {bed_soak}s"
-    G4 P{bed_soak * 1000}
-    {% endif %}
-    {% endif %}
-    {% for i in range(seq|length) %}
+""" + CAL_BED_FIRST + """    {% for i in range(seq|length) %}
       {% set n = seq[i][0] %}
       {% set nxt = seq[i + 1][0] if i + 1 < seq|length else -1 %}
       {% if nxt >= 0 and nxt != n %}
@@ -418,6 +446,11 @@ EDITS = [
     ("Toolchanger/calibrate-offsets.cfg", CAL_RETRY_MARKER, CAL_RETRY_OLD,
      CAL_RETRY_NEW),
     ("Toolchanger/calibrate-offsets.cfg", CAL_MARKER, CAL_OLD, CAL_NEW),
+    # Its first version leveled the gantry on a bed still warming up; QGL
+    # took 6 of 8 retries (machine, 2026-12-04). This upgrades that copy.
+    # A fresh install already has it, from CAL_NEW above.
+    ("Toolchanger/calibrate-offsets.cfg", CAL_BED_MARKER, CAL_BED_LATE,
+     CAL_BED_FIRST),
 ]
 
 

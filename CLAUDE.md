@@ -106,6 +106,19 @@ knows what manual hooks to reapply.
   - A fresh install wants the same guards in its own cancel macro, if the
     autoloader's material check is on.
 
+- **`~/printer_data/config/Toolchanger/calibrate-offsets.cfg`** —
+  `CALIBRATE_TOOL_OFFSETS` rewritten, installed 2026-12-04 23:25 (Mike: "there
+  should be a custom single command that runs them all automaticlly").
+  - One command does T0 first, then every other tool, then T0 again to
+    check for drift.
+  - Each nozzle is held at 150C while it is cleaned and measured.
+  - Nothing is staged until every check passes; `SAVE=0` only reports.
+  - It also sets `samples_tolerance_retries: 3` under `[tools_calibrate]`.
+  - The text lives in `tests/update_compat/lib/printer_edits.py`. It is
+    tested by `tests/test_calibrate_tool_offsets.py` and the emulator's
+    `tool_offsets*` scenarios.
+  - Pre-edit file: `calibrate-offsets.cfg.2026-12-04-232556.bkp`.
+
 - **`~/printer_data/config/autoloader/leds/leds.cfg`** (the user's own LED
   copy, which updates never touch) — `_SA_LED_ACTIVE` now lights the mounted
   nozzle white while `print_stats` reads `printing`, 2026-12-02. The same
