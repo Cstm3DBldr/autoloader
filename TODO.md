@@ -281,12 +281,27 @@ speed from 40 to 160mm/s. Both diagnosed faults were real and both fixes held.
           touches. Its other faces were steady (X- 0.04, X+ 0.012, Z
           0.003).
         - T0's apparent Y diameter went 7.19 (run 2) -> 6.96 (run 4).
-        - **The calibration sensor itself is moving under the touches**,
-          now in Y. The -X creep seen earlier stopped after Mike went over
-          the hardware.
-        - **The pin must sit solid before any run is worth saving:** its
-          mount tight, and it returns to the same rest position after
-          each touch.
+        - **Revised the same night: more likely the TOOLS are not fully
+          seated, not the pin.** Mike: the backplate's two angled M3 screws,
+          screwed out too far, lift the tool off the shuttle. The face data
+          alone cannot tell the two apart, but three things fit a tool
+          shifting on its seat better than a pin:
+          - The creep starts over at every pickup: each tool's first touch
+            is back at the low value.
+          - It keeps building across retries when there is no pickup in
+            between: T0's check went +0.175 over 15 touches.
+          - T5's Y- touches flipped between two values 0.15 apart, the way
+            a tool rocks between two resting positions.
+        - T0 was hand-mounted for run 3 and machine-picked for run 4,
+          which can explain its 0.22 Y.
+        - **Next:** Mike seats every tool fully, no lift and no wobble,
+          then `CALIBRATE_TOOL_OFFSETS REPEAT=2 SAVE=0`. Clean touches and a
+          small pickup-to-pickup spread mean the seats were the cause. Creep
+          on fully seated tools points back at the pin.
+        - **The adjust screws, from the shuttle STL (DragonBurner.stl):**
+          the bores are at X +-17.4 (34.8 apart), axes 30 degrees from
+          horizontal. M3 x 0.5: per turn the tip moves 0.25 vertical and
+          0.43 horizontal.
       *Done when:* every tool has been calibrated in one session and the
       values saved, then a multi-tool print shows each tool's first layer and
       its boundaries without a baby-step.
