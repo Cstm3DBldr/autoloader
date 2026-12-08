@@ -1,0 +1,18 @@
+installer/__pycache__/
+installer/generated/
+__pycache__/
+*.pyc
+
+# Local-only: personal settings, machine details and printer data never ship.
+.claude/settings.json
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+.env
+*.local
+scripts/.host
+user.cfg
+variables.cfg
+.autoloader-defaults.json
+printer_snapshot/
+sa_ui_prefs.json

@@ -1,0 +1,4 @@
+node_modules/
+# dist/ is committed: install.sh and post_update.sh ship the built panel, so a
+# printer never needs npm. Rebuild with `npm run build` and commit the result.
+package-lock.json

@@ -1,0 +1,366 @@
+mainmenu "Autoloader setup"
+
+# Every prompt here is written for someone who has never seen this project.
+# Two rules for anything added later:
+#   1. If it can be detected, detect it and ask only for confirmation.
+#   2. If the answer does not change a generated file, it is not a question.
+
+comment "Mostly filled in from your printer -- check each section, then Q to save"
+
+menu "1. Your printer"
+
+config NUM_PATHS
+    int "How many toolheads does the printer have?"
+    default 6
+    range 1 32
+    help
+      One filament path per toolhead: the toolheads in your printer.cfg,
+      which the installer has already counted and filled in. Count the
+      toolheads, not the autoloader board's channels -- the board has six
+      whatever the printer has.
+
+      Every path gets its own entry sensor, its own encoder input and its own
+      Bowden length, and its toolhead sensors are wired to that toolhead's
+      own board. Six is the usual StealthChanger build.
+
+config EXTRUDER_PREFIX
+    string "What are the extruders called in printer.cfg?"
+    default "extruder"
+    help
+      Klipper names the first extruder "extruder" and the rest "extruder1",
+      "extruder2" and so on. That is what a normal klipper-toolchanger setup
+      produces, so the default is almost certainly right.
+
+      Only change this if you renamed them yourself. Look for lines like
+      [extruder1] in your printer.cfg.
+
+endmenu
+
+menu "2. The autoloader board"
+
+source "installer/boards/Kconfig"
+
+choice
+    prompt "How is the board connected?"
+    default CONN_CAN
+config CONN_CAN
+    bool "CAN bus"
+    help
+      The usual choice for the MMB. You will need its CAN UUID -- the
+      installer runs Klipper's canbus_query.py and shows you what it finds,
+      so you do not have to go looking.
+config CONN_USB
+    bool "USB serial"
+endchoice
+
+# Written by installer/detect.py when a CAN scan finds unclaimed boards, so the
+# user can pick from a list instead of transcribing hex. `osource` is the
+# optional form: a printer where nothing was found still parses.
+osource "installer/generated/Kconfig.uuid"
+
+config MCU_UUID
+    string "CAN UUID of the autoloader board"
+    depends on CONN_CAN
+    default "CHANGE_ME"
+    help
+      A 12-character hex string like 1a2b3c4d5e6f.
+
+      Leave it as CHANGE_ME if you do not know it yet -- the installer will
+      run the scan for you afterwards and tell you exactly what to paste in.
+      Klipper will refuse to start until it is a real UUID.
+
+config MCU_SERIAL
+    string "Serial device path"
+    depends on CONN_USB
+    default "/dev/serial/by-id/CHANGE_ME"
+
+endmenu
+
+menu "3. Sensors you actually have"
+
+comment "All three sensors are required for now: running without the extruder or toolhead sensor is untested."
+
+config TOOLHEAD_MCU_NAMES
+    string "Toolhead board names, T0 first, comma separated"
+    default ""
+    help
+      The name of each toolhead board in your config ([mcu NAME]), in tool
+      order. The installer reads them from your [extruder] sections when it
+      can -- `step_pin: et0:PD0` means T0's board is et0 -- so this is usually
+      filled in already.
+
+      The two sensors below are wired to these boards. If they are blank,
+      both sensors default to no, because a sensor on a board that does not
+      exist stops Klipper from starting. Fill them in and answer yes to both.
+
+config HAS_EXTRUDER_SENSOR
+    bool "A sensor at each toolhead's extruder entry, before the gears?"
+    default y if TOOLHEAD_MCU_NAMES != ""
+    default n
+    help
+      A filament sensor before the extruder gears, on the toolhead board
+      (PB5 on a BTT EBB36 wired as in this project's docs).
+
+      Required for now. The code can load and unload without it, but that
+      has not been tested on a printer yet. Without it:
+      - SA_CALIBRATE_BOWDEN cannot run, so every Bowden length is measured by
+        hand and typed in, and a load trusts that distance instead of stopping
+        on the sensor. It is where every load hands over to the extruder, so
+        measure it carefully.
+      - SA_CALIBRATE_TOOLHEAD, SA_TIP_CYCLE, SA_RECOVER and SA_PURGE_TAIL
+        (run-out recovery during a print) are not available.
+
+config EXTRUDER_SENSOR_PIN
+    string "Its pin on each toolhead board"
+    depends on HAS_EXTRUDER_SENSOR
+    default "PB5"
+
+config HAS_TOOLHEAD_SENSOR
+    bool "A sensor past the gears, just before the hotend?"
+    default y if TOOLHEAD_MCU_NAMES != ""
+    default n
+    help
+      A filament sensor past the extruder gears, on the toolhead board (PB8
+      on a BTT EBB36 wired as in this project's docs).
+
+      Required for now. The code can load and unload without it, but that
+      has not been tested on a printer yet.
+
+      It sees the filament reach the hotend, and SA_CALIBRATE_TOOLHEAD needs
+      it to measure the toolhead. Without it a load pushes a set distance into
+      the extruder's gears and the encoder checks the rest, so a load that
+      slips still fails -- but the distance from the extruder sensor to the
+      nozzle tip (nozzle_to_sensor_dist) has to be measured by hand.
+
+config TOOLHEAD_SENSOR_PIN
+    string "Its pin on each toolhead board"
+    depends on HAS_TOOLHEAD_SENSOR
+    default "PB8"
+
+endmenu
+
+menu "4. Toolchanger"
+
+config HAS_TOOLCHANGER
+    bool "Is this a toolchanger printer (klipper-toolchanger)?"
+    default y
+    help
+      Say yes for a StealthChanger or any build using klipper-toolchanger,
+      including the klipper-toolchanger-easy fork. It decides only whether
+      the toolchange LED hook below is offered: the autoloader always mounts
+      a toolhead with its T<n> command before loading it.
+
+config ADD_TOOLCHANGE_LED_HOOK
+    bool "Refresh the LEDs after every toolchange?"
+    depends on HAS_TOOLCHANGER && !LEDS_NONE
+    default y
+    help
+      Adds one line to your toolchanger's after_change_gcode so docked heads
+      show their filament color and the mounted one goes solid.
+
+      The installer will NOT edit your toolchanger config itself. It prints the
+      exact line and where to put it, because on a klipper-toolchanger-easy
+      install that file is a symlink into that project's git checkout and
+      editing it would break their next update.
+
+endmenu
+
+menu "5. Toolhead status LEDs"
+
+comment "Optional. Nothing in loading, unloading or calibration needs LEDs."
+
+choice
+    prompt "How much of the LED behavior do you want?"
+    default LEDS_NONE
+    help
+      The installer checks whether you already have stealthburner_leds.cfg and
+      will not offer an option that would stop Klipper from starting.
+
+config LEDS_NONE
+    bool "None -- leave my LEDs alone"
+    help
+      The safe default. You can turn LEDs on later by uncommenting one line in
+      user.cfg; nothing has to be reinstalled.
+
+config LEDS_FILAMENT_ONLY
+    bool "Filament color on the logo only"
+    help
+      Your existing status LEDs keep the nozzle. The autoloader paints only
+      the logo LED, with the color of the filament loaded in that path.
+
+      Choose this if you already run stealthburner_leds.cfg and it works.
+      Nothing collides: everything installed is namespaced.
+
+config LEDS_FULL
+    bool "Full -- replace my existing status LEDs"
+    help
+      Installs both the filament color and ten STATUS_* macros covering
+      ready, printing, heating, homing, levelling, meshing, cleaning,
+      calibrating and off.
+
+      These have the SAME NAMES as the ones in the stock Voron
+      stealthburner_leds.cfg. You must stop including that file, or Klipper
+      will refuse to start with "gcode command STATUS_READY already
+      registered".
+endchoice
+
+if !LEDS_NONE
+
+comment "Written to _sa_led_vars in autoloader/leds/leds_core.cfg"
+
+config LED_CHAIN_PREFIX
+    string "LED chain name, the part before the tool number"
+    default "et"
+    help
+      The autoloader looks for one LED chain per toolhead, named
+      <prefix><number><suffix>. With "et" and "_leds" that is et0_leds,
+      et1_leds and so on.
+
+      Find yours with:  grep -rn "^\[neopixel" ~/printer_data/config/
+
+      A stock StealthBurner build has ONE chain called sb_leds. If you have a
+      single shared chain rather than one per toolhead, per-toolhead filament
+      color is not possible -- choose "None" above.
+
+      These four LED answers are written to _sa_led_vars in your copy,
+      autoloader/leds/leds_core.cfg. Every LED macro and the LED animator
+      read them from there. You can change them in that file (then RESTART)
+      or here; the menu starts from what the file says.
+
+config LED_CHAIN_SUFFIX
+    string "LED chain name, the part after the tool number"
+    default "_leds"
+
+config LED_LOGO_INDEX
+    string "Which LED in the chain is the Voron logo?"
+    default "3"
+    help
+      Chain-relative, counting from 1.
+
+      Stock Voron wiring puts the logo at 1 and the nozzle at 2,3. Some
+      builds are wired in reverse -- logo 3, nozzle 1,2 -- so do not assume.
+      After installing, run _SA_LED_TEST_TOOL TOOL=0 to light them one at a
+      time and see which is which.
+
+config LED_NOZZLE_INDEXES
+    string "Which LEDs are the nozzle? (comma separated)"
+    default "1,2"
+
+endif
+
+endmenu
+
+menu "6. Touchscreen"
+
+config KLIPPERSCREEN_PANELS
+    bool "Install the autoloader panels on the touchscreen"
+    default y
+    help
+      Adds the autoloader's own screens to KlipperScreen: status, load and
+      unload, the calibration guide, macros and settings.
+
+      Say no if this printer has no touchscreen, or if you only want to drive
+      the autoloader from Mainsail. The web panel works either way -- it does
+      not need any of this -- and saying no here changes nothing about how the
+      printer itself behaves.
+
+      The installer says yes by default only when it finds KlipperScreen
+      already installed.
+
+if KLIPPERSCREEN_PANELS
+
+config KLIPPERSCREEN_ADDON_HOOK
+    bool "Let the touchscreen react before you open an autoloader panel"
+    default y
+    help
+      KlipperScreen sends printer updates only to the panel currently on
+      screen, and has no way for an add-on to run at startup. Without this,
+      the touchscreen ignores anything happening elsewhere until you open one
+      of the autoloader's own panels by hand -- so a calibration guide opened
+      in Mainsail does not appear on the screen next to you.
+
+      KlipperScreen from September 2026 on has this hook itself, switched
+      off by default (enable_addons). The installer then asks once more
+      before switching it on, because it means KlipperScreen runs this
+      project's code at startup.
+
+      On an older KlipperScreen, saying yes adds about twenty lines to its
+      screen.py: a generic hook that loads anything in its addons/ directory
+      at startup. The installer refuses to touch a screen.py it does not
+      recognize, backs the file up, checks the result still compiles and
+      restores the backup if not. Uninstalling reverts it, and it is
+      re-applied after every KlipperScreen update, which replaces screen.py.
+
+      Say no if you would rather nothing modified KlipperScreen. Everything
+      else still works; the touchscreen simply needs an autoloader panel
+      opened once per boot before it follows along.
+
+endif
+
+endmenu
+
+menu "7. Parking, nozzle cleaning and saved values"
+
+config HAS_COOLING_PAD
+    bool "Park on a cooling pad after each load and unload?"
+    default n
+    help
+      Calls your printer's PARK_ON_COOLING_PAD macro after a load or unload.
+      The autoloader does not ship that macro. The installer says yes only
+      when it finds it in your config.
+
+config HAS_NOZZLE_BRUSH
+    bool "Wipe the nozzle on a brush before parking (SA_CLEAN_NOZZLE)?"
+    default n
+    help
+      SA_CLEAN_NOZZLE wipes between X40 and X70 at Y350 unless told
+      otherwise. Before saying yes, put your brush's position in user.cfg:
+
+        [gcode_macro SA_CLEAN_NOZZLE]
+        variable_brush_x_min: 40
+        variable_brush_x_max: 70
+        variable_brush_y: 350
+
+      or the toolhead goes where your printer may have no brush.
+
+config OWN_SAVE_VARIABLES
+    bool "Give the autoloader its own variables file"
+    default y
+    help
+      Klipper allows one [save_variables] per printer. If yours already has
+      one, the installer says no here and the autoloader keeps its
+      calibration in your file instead.
+
+endmenu
+
+menu "8. What the installer is allowed to touch"
+
+config WRITE_PRINTER_CFG_INCLUDE
+    bool "Add the include line to printer.cfg for me?"
+    default y
+    help
+      Adds [include autoloader/autoloader.cfg] to your printer.cfg, above
+      the SAVE_CONFIG block, between two marker lines that uninstall
+      removes again. Not added while the board's address is still
+      CHANGE_ME, so the printer keeps starting until it is known.
+
+      Say no to do it yourself; the installer will print the line.
+
+config REGISTER_UPDATE_MANAGER
+    bool "Register with Moonraker's Update Manager?"
+    default y
+    help
+      Puts an Update button in Mainsail/Fluidd for this project, through
+      a marked section in moonraker.conf. After each update, Moonraker
+      finishes the job itself (copies the screens, rebuilds the config).
+
+config RESTART_SERVICES
+    bool "Restart Klipper, Moonraker and KlipperScreen when finished?"
+    default y
+    help
+      Restarted through Moonraker; no password needed. Never while a heater
+      is on. If Klipper ran before the install and will not start after
+      it, the installer undoes everything and restarts Klipper on your
+      original config.
+
+endmenu
