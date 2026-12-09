@@ -1559,6 +1559,9 @@ class SACalibration:
         'toolhead': "Toolhead sensor (past the gears)",
     }
     _SEN_TITLE = {'entry': "Entry sensor test", 'th': "Toolhead sensor test"}
+    # The same sensors in the one line a touchscreen keeps.
+    _SEN_SHORT = {'entry': "Entry sensor", 'extruder': "Extruder sensor",
+                  'toolhead': "Toolhead sensor"}
 
     def _sen_read(self, path, key):
         """(configured, reading) for one sensor on one path.
@@ -1608,7 +1611,7 @@ class SACalibration:
             {'want': {}, 'action': 'toolchange',
              'confirm': "Printer is clear",
              'ask': "About to change to toolhead %d and move it to the middle "
-                    "of the bed, where you can reach it." % path,
+                    "of the bed. Check the bed is clear first." % path,
              'why': "A real toolchange and a real move. Check the bed is "
                     "clear and nothing is in the gantry's way."},
             {'want': {'extruder': False, 'toolhead': False},
@@ -1764,11 +1767,34 @@ class SACalibration:
 
         lines = ["  %-36s %s" % (self._SEN_LABEL[k], self._sen_word(now.get(k)))
                  for k in d['keys']]
+
+        # What the stage before saw, when it was a watch. The operator's hands
+        # are on the filament, and on the touchscreen the body is one
+        # paragraph, so a reading changing inside it goes unnoticed: the
+        # title and the first words say it registered.
+        seen = word = None
+        if d['stage'] > 0:
+            prev = d['plan'][d['stage'] - 1]
+            if prev.get('want') and not prev.get('confirm'):
+                seen = " and ".join(
+                    "%s reads %s" % (self._SEN_SHORT[k], self._sen_word(v))
+                    for k, v in prev['want'].items())
+                words = set(self._sen_word(v) for v in prev['want'].values())
+                word = words.pop() if len(words) == 1 else "change"
+        title = self._ui_title()
+        if seen:
+            title += " · ✓ %s seen" % word
+        if seen:
+            ks_line = "✓ %s. %s" % (seen, stage['ask'])
+        else:
+            ks_line = "%s (%s)" % (stage['ask'], ", ".join(
+                "%s: %s" % (self._SEN_SHORT[k], self._sen_word(now.get(k)))
+                for k in d['keys']))
+
         self._emit_ui_prompt(
-            gcmd, self._ui_title(),
+            gcmd, title,
             ("%s — path %d" % (self._SEN_TITLE[d['group']], path) + NL + NL
-             + NL.join(lines) + NL + NL
-             + stage['ask']
+             + NL.join(lines)
              + ((NL + NL + stage['why']) if stage.get('why') else "")
              + NL + NL
              + ("Nothing is driven." if asking else
@@ -1776,7 +1802,9 @@ class SACalibration:
              + NL + "Stage %d of %d." % (d['stage'] + 1, len(d['plan']))),
             ([(stage['confirm'], 'yes', 'primary'),
               ("NOT YET", 'no', 'secondary')] if asking else []),
-            footer=[("STOP", "abort", "error")])
+            footer=[("STOP", "abort", "error")],
+            # Last, and self-sufficient: the touchscreen keeps only this line.
+            ks_line=ks_line)
 
     def sensor_poll(self, gcmd):
         """One read. Re-armed by the delayed_gcode while the test runs."""
@@ -1908,7 +1936,7 @@ class SACalibration:
         # Show the pass on screen, so a passed test does not look skipped.
         owner._cal_state = 'sen_%s_pass' % group
         self._emit_ui_prompt(
-            gcmd, self._ui_title(),
+            gcmd, self._ui_title() + " · ✓ PASSED",
             ("%s — path %d" % (self._SEN_TITLE[group], path) + NL + NL
              + "PASSED. This path's wiring is proved:" + NL + NL
              + NL.join("  \u2713 " + line for line in proved)
