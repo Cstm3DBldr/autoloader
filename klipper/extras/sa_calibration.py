@@ -2485,7 +2485,8 @@ class SACalibration:
 
             data.update({'path': path, 'best_rd': best_rd, 'attempt': 0,
                          'original_rd': best_rd, 'original_sd': orig_sd,
-                         'steppers': steppers, 'cmd_mm': 100.0})
+                         'steppers': steppers, 'ratios': [],
+                         'cmd_mm': self._DRV_CAL_LENGTH})
             owner._cal_state = 'drv_mark'
 
             self._prompt(gcmd,
@@ -2506,7 +2507,7 @@ class SACalibration:
             attempt        = data['attempt'] + 1
             data['attempt'] = attempt
             path   = data['path']
-            cmd_mm = data.get('cmd_mm', 100.0)
+            cmd_mm = data.get('cmd_mm', self._DRV_CAL_LENGTH)
 
             gcmd.respond_info(
                 "SA CAL: Attempt %d/3 — commanding %.1fmm..." % (attempt, cmd_mm))
@@ -2520,14 +2521,14 @@ class SACalibration:
             owner._cal_state = 'drv_meas'
             self._prompt(gcmd,
                 "How much filament is sticking out of the gate?",
-                "SA_RESPOND VALUE=100.0  (replace with actual mm)",
+                "SA_RESPOND VALUE=%.1f  (replace with actual mm)" % cmd_mm,
                 detail=(
                     "Measure from the gate exit to the tip. The tip started "
                     "flush, so that length is exactly how far the filament "
                     "traveled." + NL + NL
                     + "Commanded %.1fmm. Dial in what you measured."
-                      % data.get('last_cmd_mm', 100.0)),
-                numeric={'value': 100.0, 'unit': 'mm'})
+                      % cmd_mm),
+                numeric={'value': cmd_mm, 'unit': 'mm'})
 
         elif state == 'drv_meas':
             try:
@@ -2539,43 +2540,75 @@ class SACalibration:
                 gcmd.respond_info("SA CAL: Must be > 0.")
                 return
 
-            cmd_mm   = data.get('last_cmd_mm', 100.0)
+            cmd_mm   = data.get('last_cmd_mm', self._DRV_CAL_LENGTH)
             orig_rd  = data['original_rd']
             attempt  = data['attempt']
-            target   = 100.0
-            error    = abs(measured - target)
-            pct      = error / target * 100.0
 
-            # True rotation_distance based on original rd and actual ratio this pass
-            new_rd   = orig_rd * (measured / cmd_mm)
-            # Command this distance next pass so stepper outputs 100mm
-            next_cmd = cmd_mm * (target / measured)
-
+            # Every pass is commanded the same length with the stored
+            # rotation_distance, so each ratio is a sample of one quantity.
+            # Feeding each pass the last one's correction made a chain in
+            # which the last pass alone decided.
+            ratio  = measured / cmd_mm
+            data.setdefault('ratios', []).append(ratio)
+            ratios = data['ratios']
+            new_rd = orig_rd * (sum(ratios) / len(ratios))
             data['best_rd'] = new_rd
-            data['cmd_mm']  = next_cmd
 
             done = (attempt >= 3)
             gcmd.respond_info(
                 "SA CAL: Pass %d/3 — commanded %.1fmm  measured %.2fmm  "
-                "error %.2fmm (%.1f%%)\n"
-                "  rotation_distance: %.4f → %.4f  next_cmd: %.1fmm%s"
-                % (attempt, cmd_mm, measured, error, pct, orig_rd, new_rd, next_cmd,
-                   "  ✓ done" if done else ""))
+                "(%+.2f%%)\n"
+                "  running mean of %d: rotation_distance %.4f → %.4f%s"
+                % (attempt, cmd_mm, measured, (ratio - 1.0) * 100.0,
+                   len(ratios), orig_rd, new_rd, "  ✓ done" if done else ""))
 
             if done:
                 # While the gear still holds it: after servo_disengage there
                 # is nothing left to drive the filament with.
                 self._enc_return(gcmd, measured)
+
+                # Three numbers that disagree badly are not worth averaging.
+                spread = (max(ratios) - min(ratios)) * 100.0
+                if spread > self._PASS_SPREAD_MAX:
+                    motion.drive_disable()
+                    data['attempt'] = 0
+                    data['ratios']  = []
+                    owner._cal_state = 'drv_mark'
+                    self._prompt(gcmd,
+                        "Those three disagree by %.1f%% — start over?" % spread,
+                        "SA_RESPOND VALUE=yes",
+                        detail=("Measured %s against %.0fmm."
+                                % (", ".join("%.1f" % (r * cmd_mm)
+                                             for r in ratios), cmd_mm)
+                                + NL + NL
+                                + "That is measurement scatter, not the "
+                                  "drive, and averaging it just hides it. The "
+                                  "usual causes are the tip not being truly "
+                                  "flush at the gate to start, and the "
+                                  "filament bowing rather than lying straight "
+                                  "when measured." + NL + NL
+                                + "It is wound back for you — nudge the last "
+                                  "%.0fmm flush and run the three again."
+                                  % self._ENC_CAL_LEAVE),
+                        choices=[("TIP IS FLUSH", "yes", "primary")])
+                    return
+
                 motion.servo_disengage()
                 owner._cal_state = 'drv_save'
                 self._prompt(gcmd,
                     "Save rotation_distance=%.4f?" % new_rd,
                     "SA_RESPOND VALUE=yes",
-                    "SA_RESPOND VALUE=no")
+                    "SA_RESPOND VALUE=no",
+                    detail=("Mean of 3 passes, spread %.1f%%  (%s)"
+                            % (spread, ", ".join("%+.1f%%" % ((r - 1.0) * 100.0)
+                                                 for r in ratios))
+                            + NL
+                            + "Was %.4f, %+.2f%%."
+                              % (orig_rd, (new_rd / orig_rd - 1.0) * 100.0)))
             else:
                 # Back to the datum. The pass left the tip proud of the gate by
                 # what was measured, so wind that back before releasing rather
-                # than making the operator turn the knob 100mm every pass.
+                # than making the operator turn the knob a whole pass back.
                 # _ENC_CAL_LEAVE is left for them to nudge flush.
                 self._enc_return(gcmd, measured)
                 motion.drive_disable()
@@ -2616,6 +2649,11 @@ class SACalibration:
     # tip flush and reading the rule stops dominating: +/-3mm is 3% of 100mm
     # and 1% of 300mm. 300 still fits a 12in rule.
     _ENC_CAL_LENGTH = 300.0
+    # The drive calibration is measured the same way, by the same hand.
+    _DRV_CAL_LENGTH = _ENC_CAL_LENGTH
+    # Passes of a hand-measured calibration that disagree by more than this
+    # (percent, highest ratio minus lowest) are refused rather than averaged.
+    _PASS_SPREAD_MAX = 4.0
 
     # Left sticking out of the gate for the operator to nudge flush by hand.
     # Enough to see and pinch, little enough to be quick.
@@ -2817,7 +2855,7 @@ class SACalibration:
                 # Three numbers that disagree badly are not worth averaging --
                 # say so rather than handing back a confident-looking mean.
                 spread = (max(ratios) - min(ratios)) * 100.0
-                if spread > 4.0:
+                if spread > self._PASS_SPREAD_MAX:
                     self._enc_return(gcmd, actual)
                     motion.drive_disable()
                     data['attempt'] = 0
