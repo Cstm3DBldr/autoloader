@@ -1515,7 +1515,6 @@ class SACalibration:
         for step in self._SERVO_STEPS:
             delta = -step if d['eng'] >= d['dis'] else step
             buttons.append(("%+g" % delta, "adj:%g" % delta, "secondary"))
-        buttons.append(("GRIPS — SAVE", "yes", "primary"))
         buttons.append(("WRONG WAY", "flip", "warning"))
 
         self._emit_ui_prompt(
@@ -1530,8 +1529,17 @@ class SACalibration:
                % (d['dis'], d['eng'])) + NL
             + "If the arm is moving AWAY from the gear, press WRONG WAY.",
             buttons,
-            footer=[("CANCEL", "abort", "error")],
-            columns=3, restate=restate)
+            # SAVE in the footer: KlipperScreen draws footer buttons below
+            # the scrolled area, so they are on screen however tall the body
+            # is. In the body, three rows of buttons under the text pushed it
+            # off an 800x480 screen (2026-12-09).
+            footer=[("GRIPS — SAVE %.0f°" % ang, "yes", "primary"),
+                    ("CANCEL", "abort", "error")],
+            columns=3, restate=restate,
+            # Last, and self-sufficient: the touchscreen keeps only this line.
+            ks_line=("Now %.0f°. Step %s until the gear just grips the "
+                     "filament, then save. Saved before: %.0f°."
+                     % (ang, toward, d['eng'])))
         owner._cal_prompt = "Servo: %.1f deg" % ang
 
 
