@@ -1737,6 +1737,11 @@ class SACalibration:
             'group': group, 'path': path, 'keys': keys, 'stage': 0,
             'plan': self._sen_plan(group, path),
             'deadline': owner.reactor.monotonic() + self._SEN_TIMEOUT,
+            # The entry test ends with the entry empty. If it began with a
+            # roll in the path, the pass screen asks for it back, because
+            # once the test lets go of the machine an empty entry is a roll
+            # taken out, and its profile is cleared after runout_timeout.
+            'refill': group == 'entry' and self._sen_holds_roll(path),
         }
         owner._cal_state = ('sen_%s_confirm' % group
                             if owner._cal_data['plan'][0].get('confirm')
@@ -1812,6 +1817,11 @@ class SACalibration:
         st    = owner._cal_state or ''
         waiting  = st.startswith('sen_') and st.endswith('_wait')
         asking   = st.startswith('sen_') and st.endswith('_confirm')
+        if st == 'sen_entry_pass' and owner._cal_data.get('refill'):
+            # Passed, and waiting for the roll to go back in. No deadline:
+            # CONTINUE is the operator's, whenever they are ready.
+            self._sen_pass_render(gcmd)
+            return
         if not (waiting or asking):
             return
 
@@ -1935,16 +1945,74 @@ class SACalibration:
 
         # Show the pass on screen, so a passed test does not look skipped.
         owner._cal_state = 'sen_%s_pass' % group
+        d['proved'] = proved
+        d['back'] = None
+        self._sen_pass_render(gcmd)
+
+    def _sen_holds_roll(self, path):
+        """Whether path held a roll when the test began."""
+        owner = self.owner
+        try:
+            if self._sen_read(path, 'entry')[1]:
+                return True
+            if owner.path_states[path] != owner.STATE_EMPTY:
+                return True
+            return bool(owner._has_material_profile(path))
+        except Exception:
+            logging.exception("SA CAL: could not read path %d's state" % path)
+            return False
+
+    def _sen_pass_render(self, gcmd):
+        """The pass screen. Waits for the roll to go back in, if it was in."""
+        owner = self.owner
+        d     = owner._cal_data
+        path  = d['path']
+        group = d['group']
+        back  = None
+        if d.get('refill'):
+            back = bool(self._sen_read(path, 'entry')[1])
+            # Keep watching until CONTINUE, so the screen can say it is in.
+            self._sen_arm(0.5)
+            if back == d.get('back'):
+                return
+            d['back'] = back
+
+        if group == 'th':
+            do = ("Put the Bowden back on toolhead %d, then press CONTINUE."
+                  % path)
+            ks = "✓ PASSED. Both sensors work and are the right way round. " + do
+        elif back is None:
+            do = "Press CONTINUE."
+            ks = "✓ PASSED. Path %d's entry sensor sees filament arrive and " \
+                 "leave. %s" % (path, do)
+        elif back:
+            do = ("Filament is back in path %d. Press CONTINUE: it parks "
+                  "itself then." % path)
+            ks = "✓ PASSED. " + do
+        else:
+            do = ("Put path %d's filament back in, then press CONTINUE: it "
+                  "parks itself then." % path)
+            ks = "✓ PASSED. " + do
+        keep = ""
+        if back is False:
+            keep = (NL + NL + "Leaving this path empty? Press CONTINUE without "
+                    "it: its profile is then cleared after %.0fs, as for any "
+                    "roll taken out." % float(getattr(
+                        owner, 'runout_timeout_seconds', 10.0)))
+
         self._emit_ui_prompt(
             gcmd, self._ui_title() + " · ✓ PASSED",
             ("%s — path %d" % (self._SEN_TITLE[group], path) + NL + NL
-             + "PASSED. This path's wiring is proved:" + NL + NL
-             + NL.join("  \u2713 " + line for line in proved)
-             + NL + NL
+             + "PASSED. " + do + NL + NL
+             + "This path's wiring is proved:" + NL + NL
+             + NL.join("  \u2713 " + line for line in d.get('proved', ()))
+             + keep + NL + NL
              + "It stays ticked in the guide, so you can see at a glance which "
                "paths are still to do."),
             [("CONTINUE", "next", "primary")],
-            footer=[("STOP", "abort", "error")])
+            footer=[("STOP", "abort", "error")],
+            # Last, and self-sufficient: the touchscreen keeps only this line.
+            ks_line=ks)
 
     def _sen_respond(self, gcmd, state, value):
         owner = self.owner
