@@ -575,10 +575,12 @@ class SACalibration:
 
         {'title': "Encoder max speed", 'status': 'enc_speed',
          'hint': "Finds the fastest feed each encoder still counts accurately. "
-                 "Tests every path in turn, because the faults this finds are "
-                 "per path. Filament must be through the drive gear.",
-         'buttons': [("CAL ENCODER SPEED", "SA_CALIBRATE_ENCODER_SPEED")],
-         'grid': None,
+                 "Test one path, or every path parked at its gate in turn. "
+                 "The filament must be parked, not loaded: each pass feeds "
+                 "forward from the gate.",
+         'buttons': [("TEST ALL PATHS", "SA_CALIBRATE_ENCODER_SPEED")],
+         'grid': ('encoder_max_speeds', "%.0fmm/s",
+                  "SA_CALIBRATE_ENCODER_SPEED TOOL={t}"),
          'expect': ["The slowest pass is the reference: at that speed the "
                     "encoder cannot alias, so what it reads is this path's "
                     "scale. Every later pass is measured against it, which is "
@@ -587,9 +589,15 @@ class SACalibration:
                     "is on screen.",
                     "Speed climbs until the encoder falls behind, then stops "
                     "and shows the result for that path.",
-                    "At the end every path is listed side by side so a slow one "
-                    "stands out, and any of them can be retested alone."],
-         'warn': ["One path far below the others — usually mechanical: a tight "
+                    "Testing all paths lists them side by side so a slow one "
+                    "stands out, and any of them can be retested alone. A "
+                    "loaded or empty path is skipped and listed.",
+                    "The shared speed saved at the end is the slowest path's, "
+                    "counting paths tested before as well as this run's."],
+         'warn': ["A path loaded to its toolhead is refused: unload it first. "
+                  "Each pass feeds up to 70% of the Bowden forward from the "
+                  "gate, which a loaded path has no room for.",
+                  "One path far below the others — usually mechanical: a tight "
                   "tube, a dirty or slipping encoder wheel.",
                   "Fails at the slowest speed too — that is the channel, not "
                   "the speed. Check the wheel and its wiring.",
@@ -1114,6 +1122,7 @@ class SACalibration:
                tuple(st.get('toolhead_sensor_ok') or ()),
                bool(st.get('endstop_ok')),
                st.get('drive_rotation_distance'), st.get('encoder_max_speed'),
+               tuple(st.get('encoder_max_speeds') or ()),
                bool(st.get('high_speed_moves')), st.get('blast_speed'),
                st.get('servo_engaged_angle'), st.get('servo_disengaged_angle'),
                st.get('drive_dir_invert'), st.get('selector_dir_invert'),
@@ -2421,6 +2430,39 @@ class SACalibration:
     # SA_CALIBRATE_DRIVE
     # ══════════════════════════════════════════════════════════════════════════
 
+    def _loaded_reason(self, path):
+        """Why path's filament is in its toolhead, or None if it is not.
+
+        Every calibration that feeds forward from the gate assumes the tip is
+        at the gate or parked before the encoder. On a path loaded to the
+        nozzle that feed has nowhere to go and the drive gear grinds the
+        filament: seen 2026-12-09, a speed test fed loaded T0 192mm.
+        """
+        owner = self.owner
+        try:
+            if owner.path_states[path] == owner.STATE_LOADED:
+                return "it is loaded"
+        except Exception:
+            logging.exception("SA CAL: could not read path %d's state" % path)
+        for key, word in (('extruder', "extruder sensor"),
+                          ('toolhead', "toolhead sensor")):
+            try:
+                configured, active = self._sen_read(path, key)
+            except Exception:
+                continue
+            if configured and active:
+                return "its %s sees filament" % word
+        return None
+
+    def _refuse_if_loaded(self, gcmd, path, what):
+        """Stop before *what* feeds a path whose filament is in its toolhead."""
+        why = self._loaded_reason(path)
+        if why:
+            raise gcmd.error(
+                "SA CAL: Unload T%d first: SA_UNLOAD TOOL=%d. %s feeds forward "
+                "from the gate, and %s, so the drive gear would grind the "
+                "filament." % (path, path, what, why))
+
     def calibrate_drive(self, gcmd):
         """Phase 0 — intro, ask which path has filament."""
         owner = self.owner
@@ -2446,8 +2488,15 @@ class SACalibration:
                             'original_rd': None, 'original_sd': None}
         owner._cal_state = 'drv_path'
 
+        self._drv_ask_path(gcmd)
+
+    def _drv_ask_path(self, gcmd, note=None):
+        """Which path to calibrate on. Asked again after a loaded path."""
+        owner = self.owner
         self._prompt(gcmd,
-            "Which path has filament loaded past the drive gear? (0-%d)"
+            (note + NL + NL if note else "")
+            + "Which path? Pick one with its filament parked at the gate, past "
+              "the drive gear, not loaded into the toolhead. (0-%d)"
             % (owner.num_paths - 1),
             "SA_RESPOND VALUE=0",
             "SA_RESPOND VALUE=1  (etc.)",
@@ -2468,6 +2517,15 @@ class SACalibration:
                 return
             if not (0 <= path < owner.num_paths):
                 gcmd.respond_info("SA CAL: Path %d out of range." % path)
+                return
+            # Asked again rather than refused, so another path can be picked:
+            # an error here would end the calibration.
+            why = self._loaded_reason(path)
+            if why:
+                self._drv_ask_path(
+                    gcmd, note=("Unload T%d first, or pick another path: %s, "
+                                "and this feeds forward from the gate."
+                                % (path, why)))
                 return
 
             gcmd.respond_info("SA CAL: Selecting path %d..." % path)
@@ -2692,6 +2750,7 @@ class SACalibration:
         if owner._cal_state is not None:
             self._busy(gcmd)
             return
+        self._refuse_if_loaded(gcmd, path, "The encoder calibration")
 
         if not owner._selector_homed:
             gcmd.respond_info("SA CAL: Selector not homed — homing now...")
@@ -2980,6 +3039,7 @@ class SACalibration:
         path = gcmd.get_int('TOOL', None, minval=0, maxval=owner.num_paths - 1)
         if path is None:
             path = owner.current_path if owner.current_path >= 0 else 0
+        self._refuse_if_loaded(gcmd, path, "The feed check")
 
         speed = gcmd.get_float('SPEED', None, above=0.)
         if speed is None:
@@ -3220,7 +3280,28 @@ class SACalibration:
                 % owner._cal_state)
 
         one = gcmd.get_int('TOOL', None, minval=0, maxval=owner.num_paths - 1)
-        queue = [one] if one is not None else list(range(owner.num_paths))
+        if one is not None:
+            self._refuse_if_loaded(gcmd, one, "The speed test")
+            queue, skipped = [one], {}
+        else:
+            # A sweep tests the paths that are ready and says which it left,
+            # rather than refusing them all for one loaded path.
+            queue, skipped = [], {}
+            for p in range(owner.num_paths):
+                why = self._loaded_reason(p)
+                if why is None and not owner._entry_sensor_active(p):
+                    why = "no filament at its entry"
+                if why:
+                    skipped[p] = why
+                else:
+                    queue.append(p)
+            if not queue:
+                raise gcmd.error(
+                    "SA CAL: No path is ready for the speed test: %s. Each "
+                    "needs filament parked at the gate, not loaded. Unload "
+                    "one first: SA_UNLOAD TOOL=n."
+                    % "; ".join("T%d: %s" % (p, w)
+                                for p, w in sorted(skipped.items())))
 
         if not owner._selector_homed:
             gcmd.respond_info("SA CAL: Homing selector...")
@@ -3233,10 +3314,15 @@ class SACalibration:
             "Tests 25→%dmm/s, 3 passes each. Pass length follows the speed "
             "and this path's encoder resolution."
             % ("path %d" % one if one is not None
-               else "all %d paths" % owner.num_paths,
+               else "paths %s" % ", ".join("T%d" % p for p in queue),
                self._ENC_SPEEDS[-1]))
+        for p, why in sorted(skipped.items()):
+            gcmd.respond_info(
+                "SA CAL: Skipping T%d: %s. Unload it first to test it: "
+                "SA_UNLOAD TOOL=%d." % (p, why, p))
 
-        owner._cal_data = {'queue': queue, 'results': {}, 'single': one is not None}
+        owner._cal_data = {'queue': queue, 'results': {}, 'skipped': skipped,
+                           'single': one is not None}
         self._encspeed_next(gcmd)
 
     # 25mm/s steps to 200, where most machines land, coarser above. Past 200
@@ -3618,6 +3704,9 @@ class SACalibration:
                 ("%3dmm/s  (using %.0f)" % (r['max'], r['safe'])) if r['max']
                 else "FAILED at every speed"))
 
+        for p, why in sorted((d.get('skipped') or {}).items()):
+            rows.append("  T%d  skipped: %s" % (p, why))
+
         speeds = [r['max'] for r in res.values() if r['max']]
         note = ""
         if speeds and len(speeds) > 1:
@@ -3671,8 +3760,22 @@ class SACalibration:
                     return
                 self._encspeed_run(gcmd, p)
                 return
-            best = [r['safe'] for r in (d.get('results') or {}).values()
-                    if r.get('safe')]
+            # Every path's figure, not only this run's: retesting one path
+            # must not lift the shared speed above a slower path tested before.
+            per = {}
+            sv = owner.printer.lookup_object('save_variables', None)
+            for p in range(owner.num_paths):
+                try:
+                    v = float(sv.allVariables.get(
+                        'encoder_max_speed_%d' % p, 0.0)) if sv else 0.0
+                except (TypeError, ValueError):
+                    v = 0.0
+                if v > 0.0:
+                    per[p] = v
+            for p, r in (d.get('results') or {}).items():
+                if r.get('safe'):
+                    per[p] = r['safe']
+            best = list(per.values())
             self._clear()
             if best:
                 # The Bowden blast uses one number for the machine, so the
@@ -4255,6 +4358,7 @@ class SACalibration:
         if not owner._entry_sensor_active(path):
             raise gcmd.error(
                 "SA CAL: No filament at entry of path %d. Load a spool first." % path)
+        self._refuse_if_loaded(gcmd, path, "The Bowden calibration")
 
         owner._cal_data  = {'path': path, 'trials': []}
         owner._cal_state = 'bow_est_%d' % path

@@ -2450,6 +2450,21 @@ class Autoloader:
                "" if on else " (feed_speed), so every load and unload can be "
                "watched"))
 
+    def _get_encoder_max_speeds(self):
+        """Each path's tested speed (80% of its ceiling), or 0 if untested."""
+        out = []
+        try:
+            sv = self.printer.lookup_object('save_variables', None)
+            got = sv.allVariables if sv else {}
+        except Exception:
+            got = {}
+        for i in range(self.num_paths):
+            try:
+                out.append(float(got.get('encoder_max_speed_%d' % i, 0) or 0))
+            except (TypeError, ValueError):
+                out.append(0.0)
+        return out
+
     def _get_encoder_max_speed(self):
         """Return calibrated encoder_max_speed from save_variables, or 0 if not set."""
         try:
@@ -2521,7 +2536,10 @@ class Autoloader:
              "TOOL=N [TEMP=]"),
             ('SA_CALIBRATE_ENCODER_SPEED',
              self._cmd_calibrate_encoder_speed,
-             "Find max reliable encoder speed and save as encoder_max_speed"),
+             "Find the fastest feed each encoder counts accurately, and save "
+             "the slowest path's as encoder_max_speed. TOOL=N tests one path; "
+             "with no TOOL, every path parked at its gate. A path loaded to "
+             "its toolhead is refused: unload it first. [TOOL=N]"),
             ('SA_VERIFY_FEED',
              self._cmd_verify_feed,
              "Drive one pass and check it against a ruler. "
@@ -3418,6 +3436,7 @@ class Autoloader:
             'tip_form_cooling_len'    : self.tip_form_cooling_len,
             'tip_form_cooling_moves'  : self.tip_form_cooling_moves,
             'encoder_max_speed'       : self._get_encoder_max_speed(),
+            'encoder_max_speeds'      : self._get_encoder_max_speeds(),
             'high_speed_moves'        : self.high_speed_moves(),
             'blast_speed'             : self.blast_speed(),
             'bowden_lengths'          : list(self._bowden_lengths),

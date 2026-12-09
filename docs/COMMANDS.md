@@ -56,7 +56,7 @@ Start with the calibration guide: the touchscreen's Autoloader, Calibration, or 
 | `SA_CALIBRATE_SELECTOR` | Automated selector position calibration (interactive) |
 | `SA_CALIBRATE_DRIVE` | Interactive drive motor rotation_distance calibration |
 | `SA_CALIBRATE_ENCODER TOOL=N` | Interactive encoder mm_per_pulse calibration. |
-| `SA_CALIBRATE_ENCODER_SPEED` | Find max reliable encoder speed and save as encoder_max_speed |
+| `SA_CALIBRATE_ENCODER_SPEED TOOL=N tests one path; with no TOOL, every path parked at its gate. A path loaded to its toolhead is refused: unload it first. [TOOL=N]` | Find the fastest feed each encoder counts accurately, and save the slowest path's as encoder_max_speed. |
 | `SA_CALIBRATE_BOWDEN TOOL=N` | Guided Bowden tube length calibration. |
 | `SA_CALIBRATE_TOOLHEAD TOOL=N` | Measure toolhead geometry with the encoder. |
 | `SA_HIGH_SPEED [ENABLE=0\|1]` | Blast at the encoder's measured top speed, or slow for a first setup. |
