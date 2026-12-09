@@ -1379,7 +1379,10 @@ class SACalibration:
     # angle is searched, stepping toward the gear until it grips. The
     # disengaged angle is defined by where the arm is fitted, not measured.
 
-    _SERVO_STEPS = (1.0, 5.0, 10.0)
+    # Two sizes, so the steps make one row of four on the touchscreen:
+    # -10 -1 +1 +10. Three rows of buttons under the text did not fit an
+    # 800x480 screen (measured 2026-12-09: about 100px a row, 25px over).
+    _SERVO_STEPS = (1.0, 10.0)
 
     def calibrate_servo(self, gcmd):
         owner = self.owner
@@ -1508,13 +1511,13 @@ class SACalibration:
             "SET_SERVO SERVO=%s ANGLE=%.1f" % (srv, ang))
 
         toward = "up" if d['eng'] >= d['dis'] else "down"
+        # One mirrored scale, the coarse step at each end, as the numeric
+        # prompt does. "up" or "down" in the text says which side grips.
         buttons = []
-        for step in self._SERVO_STEPS:
-            delta = step if d['eng'] >= d['dis'] else -step
-            buttons.append(("%+g" % delta, "adj:%g" % delta, "secondary"))
-        for step in self._SERVO_STEPS:
-            delta = -step if d['eng'] >= d['dis'] else step
-            buttons.append(("%+g" % delta, "adj:%g" % delta, "secondary"))
+        for step in sorted(self._SERVO_STEPS, reverse=True):
+            buttons.append(("-%g" % step, "adj:-%g" % step, "secondary"))
+        for step in sorted(self._SERVO_STEPS):
+            buttons.append(("+%g" % step, "adj:+%g" % step, "secondary"))
         buttons.append(("WRONG WAY", "flip", "warning"))
 
         self._emit_ui_prompt(
@@ -1535,7 +1538,7 @@ class SACalibration:
             # off an 800x480 screen (2026-12-09).
             footer=[("GRIPS — SAVE %.0f°" % ang, "yes", "primary"),
                     ("CANCEL", "abort", "error")],
-            columns=3, restate=restate,
+            columns=2 * len(self._SERVO_STEPS), restate=restate,
             # Last, and self-sufficient: the touchscreen keeps only this line.
             ks_line=("Now %.0f°. Step %s until the gear just grips the "
                      "filament, then save. Saved before: %.0f°."
