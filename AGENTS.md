@@ -445,6 +445,12 @@ Calibrations run as a non-blocking state machine:
 Results go to `variables.cfg` through `save_variables` and apply at once: no
 `SAVE_CONFIG` and no restart.
 
+Every calibration asks before it writes: `SAVE <value>` / `DON'T SAVE`, with
+the value saved now beside the new one. People run a calibration to see what a
+suspect part reads, and a bad reading saved over a good one breaks a path that
+was working. The only exceptions are the hand tests, which record nothing but a
+pass.
+
 ## Writing
 
 - US English.
