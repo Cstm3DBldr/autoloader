@@ -63,7 +63,7 @@ by the calibration commands in `variables.cfg`. You never type those in.
 | Setting | Default | What it does |
 |---|---|---|
 | `load_temperature` | `200` | (°C) lowest hotend temperature a load will extrude at |
-| `nozzle_distance` | `50` | (mm) extruder gears to nozzle tip |
+| `nozzle_distance` | `50` | (mm) extruder gears to the melt, until SA_CALIBRATE_TOOLHEAD measures the path |
 | `fill_nozzle_length` | `50` | (mm) fed after the toolhead sensor triggers, to fill the hotend |
 | `purge_length` | `30` | (mm) purged once the nozzle is reached, to prime it |
 | `max_volumetric_flow` | `10.0` | (mm³/s) caps fill and purge speed at the hotend's melt rate |
@@ -78,7 +78,7 @@ by the calibration commands in `variables.cfg`. You never type those in.
 | `tip_form_retract_speed` | `70.0` | (mm/s) speed of that pull |
 | `tip_form_slow_speed` | `7.5` | (mm/s) easing back to the cooling zone, slowing as it goes |
 | `tip_form_dwell` | `0` | (seconds) hold 5mm short of the gears so the tip firms up before it is pulled through them. 0 = off |
-| `nozzle_to_sensor_dist` | `50.0` | (mm) nozzle to extruder sensor; the unload pulls 5% past it |
+| `nozzle_to_sensor_dist` | `50.0` | (mm) melt to extruder sensor, until SA_CALIBRATE_TOOLHEAD measures the path; the unload pulls 5% past it |
 | `tip_form_cooling_pos` | `35.0` | (mm) nozzle to the cooling zone |
 | `tip_form_cooling_len` | `10.0` | (mm) length of each in/out move |
 | `tip_form_cooling_moves` | `2` | how many; 0 skips them. 4 and 8 formed the same tip on PLA |

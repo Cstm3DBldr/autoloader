@@ -1236,7 +1236,7 @@ class SASequences:
         owner = self.owner
         f = max(1, int(self._extrude_speed_mmm() * self._load_speed))
         if owner._toolhead_sensor_names[path]:
-            # Toolhead sensor to tip, measured by SA_CALIBRATE_TOOLHEAD where it has been run.
+            # Toolhead sensor to the melt, measured by SA_CALIBRATE_TOOLHEAD where it has been run.
             fill = owner.th_toolhead_to_nozzle(path)
         else:
             # No toolhead sensor: the push stopped sensorless_push() past the
@@ -2153,7 +2153,7 @@ class SASequences:
         # Ensure servo is disengaged before extruder-only fill+purge
         motion.servo_disengage()
 
-        # Fill nozzle (extruder gears → nozzle tip) then initial purge
+        # Fill to the melt, then the initial purge
         if not self._fill_and_purge(gcmd, path):
             self._nozzle_failed = True
             return False
@@ -3287,14 +3287,14 @@ class SASequences:
             return False
 
         # ── purge the column out ──────────────────────────────────────────
-        # gear nip to tip is what has to be displaced for the old material to
+        # gear nip to melt is what has to be displaced for the old material to
         # be gone, plus the normal prime margin. Bounded, because pushing into
         # a blockage is the one thing here that can make matters worse.
         column = owner.th_gear_to_nozzle(path) + owner.purge_length
         column = min(column, self._RECOVER_PURGE_MAX)
         f = int(flow_mms * 60)
         gcmd.respond_info(
-            "SA RECOVER: purging %.0fmm at %.1fmm/s — the gear-to-tip column "
+            "SA RECOVER: purging %.0fmm at %.1fmm/s — the gear-to-melt column "
             "plus prime. Watch the nozzle: the old color should give way to "
             "the new." % (column, flow_mms))
         owner.gcode.run_script_from_command("M83")

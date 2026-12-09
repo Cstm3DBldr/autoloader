@@ -261,10 +261,11 @@ filament already at the nozzle only heats and purges.
 7. Drive and extruder together until the toolhead sensor sees the filament
    (without one: a set distance past the extruder sensor), then release the
    drive gear.
-8. Fill the nozzle and purge: the toolhead-sensor-to-tip distance measured by
-   `SA_CALIBRATE_TOOLHEAD` (`fill_nozzle_length` until then), plus the
-   profile's purge length. After a color change it purges at least the
-   gear-to-tip column.
+8. Fill the nozzle and purge: the toolhead-sensor-to-melt distance measured
+   by `SA_CALIBRATE_TOOLHEAD` (`fill_nozzle_length` until then), plus the
+   profile's purge length. The melt is where plastic starts to flow in a
+   loaded nozzle, short of the tip. After a color change it purges at least
+   the gear-to-melt column.
 9. Check it went in: the path's encoder must see at least 80% of the fill +
    purge, checked every 10mm. A load that fails here (or stalls before the
    toolhead sensor) turns its heater off, unloads itself to the gate and

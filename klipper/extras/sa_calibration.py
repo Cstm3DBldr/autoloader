@@ -649,7 +649,9 @@ class SACalibration:
          'hint': "Per path. Measures the three distances inside the toolhead "
                  "with this path's own encoder, and derives the other two. "
                  "Needs the Bowden step done and the toolhead EMPTY — it "
-                 "starts from an unloaded head.",
+                 "starts from an unloaded head. On a new build, load and "
+                 "unload each head once first: a nozzle that has never held "
+                 "plastic measures to its tip instead of to the melt.",
          'buttons': [],
          'grid': ('toolhead_geom_mm', "%.1fmm",
                   "SA_CALIBRATE_TOOLHEAD TOOL={t}"),
@@ -658,20 +660,20 @@ class SACalibration:
                     "until the extruder stops moving filament, which the "
                     "encoder can see because it is fixed on this lane.",
                     "Then it heats and asks you to watch the nozzle. Nudge "
-                    "until filament just appears and say so; that is the last "
-                    "distance and nothing but an eye can measure it.",
+                    "until plastic comes out and say so. That is the toolhead "
+                    "sensor to the melt, not to the nozzle tip: in a used "
+                    "nozzle the old plastic flows as soon as the filament "
+                    "reaches it, and that is the point every load fills to. "
+                    "Nothing but an eye can measure it.",
                     "It feeds to the toolhead sensor twice and prints both "
                     "readings. They should agree within a millimeter or two.",
                     "Ends with all five distances, three measured and two "
-                    "derived, saved per path."],
+                    "derived, and asks before saving them."],
          'warn': ["\"The extruder never lost grip\" — the encoder is not "
                   "counting on this lane, or the drive did not release. "
                   "Nothing was measured; no value is saved.",
                   "The two repeat readings disagree by more than a couple of "
                   "millimeters — a slipping encoder wheel or a tight tube.",
-                  "If it reports parameters.cfg disagreeing with the measured "
-                  "figure, believe the measurement: the shipped values are "
-                  "placeholders.",
                   "Measure it again after any toolhead change — a different "
                   "hotend or extruder moves every one of these."]},
 
@@ -1051,12 +1053,12 @@ class SACalibration:
             lo, hi = min(vals), max(vals)
             tone = 'ok' if done >= num else 'warn'
             if len(vals) == 1:
-                return ("%d/%d measured — T%d gear to tip %.1fmm"
+                return ("%d/%d measured — T%d gears to melt %.1fmm"
                         % (done, num, lo[1], lo[0]), tone)
             spread = hi[0] - lo[0]
             # The toolheads are nominally identical, so the spread is the
             # reading that matters: it shows the one that is out.
-            txt = ("%d/%d measured — gear to tip %.1f-%.1fmm"
+            txt = ("%d/%d measured — gears to melt %.1f-%.1fmm"
                    % (done, num, lo[0], hi[0]))
             if spread > 5.0:
                 txt += ", T%d is %.1fmm off the rest" % (hi[1], spread)
@@ -3854,7 +3856,7 @@ class SACalibration:
     _THG_SYNC_MAX   = 200.0  # cap: extruder sensor -> toolhead sensor
     _THG_GRIP_MAX   = 200.0  # cap: retract hunting the gear nip
     _THG_CLEAR_MAX  = 200.0  # cap: drive retract to the extruder sensor edge
-    _THG_NOZZLE_MAX = 250.0  # cap: total extruded hunting the nozzle tip
+    _THG_NOZZLE_MAX = 250.0  # cap: total extruded hunting the melt
     _THG_COARSE     = 10.0   # mm per press, coarse
     _THG_FINE       = 1.0    # mm per press, fine
 
@@ -4201,15 +4203,15 @@ class SACalibration:
         meas = abs(owner._encoder(path_i).get_distance())
         self._prompt(
             gcmd,
-            "Watch the nozzle. Extrude until filament just appears, then say "
-            "so — that distance is the toolhead sensor to the tip.",
+            "Watch the nozzle. Extrude until plastic comes out, then say so. "
+            "Old plastic in the nozzle is fine: this measures to the melt.",
             "SA_RESPOND VALUE=coarse",
             "SA_RESPOND VALUE=fine",
             "SA_RESPOND VALUE=seen",
             detail="Encoder %.1fmm (asked for %.1f)." % (meas, b),
             choices=[("+%.0fmm" % self._THG_COARSE, "coarse", "secondary"),
                      ("+%.0fmm" % self._THG_FINE,   "fine",   "secondary"),
-                     ("FILAMENT SHOWING", "seen", "primary")])
+                     ("PLASTIC SHOWING", "seen", "primary")])
 
     def _thg_cooldown(self, gcmd, path):
         """Turn the heater off: this is the only step that heats and then
@@ -4295,8 +4297,8 @@ class SACalibration:
                 "the commanded %.1fmm is used instead. Worth a look: "
                 "this lane's encoder should count whatever moves." % b)
 
-        # The operator presses until filament shows, so the tip crossed the
-        # nozzle somewhere inside the last press, never at its end. The
+        # The operator presses until plastic shows, so the filament reached
+        # the melt somewhere inside the last press, never at its end. The
         # midpoint is the unbiased estimate of a value known only to lie in
         # (b - step, b].
         last = float(owner._cal_data.get('last_step', 0.0))
@@ -4304,7 +4306,7 @@ class SACalibration:
             raw = b
             b = max(0.0, b - last / 2.0)
             gcmd.respond_info(
-                "SA CAL: Filament showed somewhere inside the last %.0fmm "
+                "SA CAL: Plastic showed somewhere inside the last %.0fmm "
                 "press, so %.2fmm is the midpoint of %.2f-%.2f rather than "
                 "the end of the push. Finish on +%.0fmm next time and that "
                 "uncertainty drops to half a millimeter."
@@ -4327,26 +4329,18 @@ class SACalibration:
             "SA CAL: === TOOLHEAD GEOMETRY — path %d ===\n"
             "  extruder sensor -> gear nip        %.2fmm   MEASURED\n"
             "  extruder sensor -> toolhead sensor %.2fmm   MEASURED\n"
-            "  toolhead sensor -> nozzle tip      %.2fmm   estimate (your eye)\n"
-            "  nozzle -> extruder sensor          %.2fmm   estimate\n"
-            "  gear nip -> nozzle tip             %.2fmm   estimate\n"
+            "  toolhead sensor -> melt            %.2fmm   estimate (your eye)\n"
+            "  melt -> extruder sensor            %.2fmm   estimate\n"
+            "  gear nip -> melt                   %.2fmm   estimate\n"
             "The first two are sensor edges and repeat to a fraction of a "
-            "millimeter. The third is you calling when filament showed, "
-            "so everything built on it is an estimate — which is all it "
-            "needs to be: it only sizes purges, and a long purge costs a "
-            "few millimeters into a bucket. A color change purges the "
-            "%.0fmm gear-to-tip column; the same color uses the profile."
+            "millimeter. The third is you calling when plastic came out. "
+            "In a loaded nozzle that is where the filament meets the "
+            "plastic already in the melt zone, short of the nozzle tip, "
+            "and it is the point a load fills to and the tip former pulls "
+            "back from. A color change purges the %.0fmm gear-to-melt "
+            "column; the same color uses the profile."
             % (path, a, c, b, nozzle_to_sensor, gear_to_nozzle,
                gear_to_nozzle))
-
-        cfg_ns = owner.nozzle_to_sensor_dist
-        if abs(nozzle_to_sensor - cfg_ns) > max(5.0, cfg_ns * 0.15):
-            gcmd.respond_info(
-                "SA CAL: nozzle_to_sensor_dist in parameters.cfg is %.1fmm "
-                "against the measured %.1fmm. The tip former aims past the "
-                "extruder sensor using that figure, so until it is updated it "
-                "keeps falling short and the fallback retract covers for it."
-                % (cfg_ns, nozzle_to_sensor))
 
         self._thg_cooldown(gcmd, path)
 
@@ -4367,7 +4361,7 @@ class SACalibration:
             detail=("Sensor to gears %.1fmm (was %.1f)" % (a, was(owner._sensor_to_gear))
                     + NL + "Between the sensors %.1fmm (was %.1f)"
                     % (c, was(owner._sensor_to_toolhead))
-                    + NL + "Toolhead sensor to tip %.1fmm (was %.1f)"
+                    + NL + "Toolhead sensor to melt %.1fmm (was %.1f)"
                     % (b, was(owner._toolhead_to_nozzle))
                     + NL + "The heater is off and cooling."),
             choices=[("SAVE", "yes", "primary"),

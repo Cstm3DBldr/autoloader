@@ -915,7 +915,7 @@ class Autoloader:
         # like bowden_length_N, because a toolhead can differ from its
         # neighbor.
         self._sensor_to_toolhead = [0.0] * self.num_paths  # ext sensor -> th sensor
-        self._toolhead_to_nozzle = [0.0] * self.num_paths  # th sensor  -> nozzle tip
+        self._toolhead_to_nozzle = [0.0] * self.num_paths  # th sensor  -> melt
         self._sensor_to_gear     = [0.0] * self.num_paths  # ext sensor -> gear nip
         self.sensor_retry_dist           = config.getfloat('sensor_retry_dist',          20.0)
 
@@ -1580,11 +1580,17 @@ class Autoloader:
     # Five distances, three measured and two derived. Each falls back to the
     # global config value until SA_CALIBRATE_TOOLHEAD has measured it.
     #
-    #   extruder sensor --[a]-- gear nip --...-- toolhead sensor --[b]-- tip
+    #   extruder sensor --[a]-- gear nip --...-- toolhead sensor --[b]-- melt
     #   \________________[c]________________/
     #
     #   c = sensor_to_toolhead   measured: fine sync feed between the sensors
-    #   b = toolhead_to_nozzle   measured: extrude until the operator sees it
+    #   b = toolhead_to_nozzle   measured: extrude until the operator sees
+    #                            plastic. A loaded nozzle holds plastic from
+    #                            the melt zone down, so this ends at the melt,
+    #                            short of the tip: the filament's end in use.
+    #                            The saved name says nozzle and stays, so
+    #                            variables.cfg files already written still
+    #                            load.
     #   a = sensor_to_gear       measured: retract until the extruder lets go
     #   nozzle_to_sensor = b + c            (derived)
     #   gear_to_nozzle   = (c - a) + b      (derived)
@@ -1602,14 +1608,16 @@ class Autoloader:
         return v if v > 0 else 0.0
 
     def th_nozzle_to_sensor(self, path):
-        """Nozzle tip -> extruder sensor. What the tip former aims past."""
+        """Melt -> extruder sensor: where a loaded filament's end is. What
+        the tip former aims past."""
         c = self.th_sensor_to_toolhead(path)
         if c <= 0:
             return self.nozzle_to_sensor_dist
         return self.th_toolhead_to_nozzle(path) + c
 
     def th_gear_to_nozzle(self, path):
-        """Extruder gear nip -> nozzle tip. The volume a purge has to displace."""
+        """Extruder gear nip -> melt. Where the gears are, seen from a loaded
+        filament's end, and the column a color-change purge displaces."""
         c = self.th_sensor_to_toolhead(path)
         a = self.th_sensor_to_gear(path)
         if c <= 0 or a <= 0:
@@ -1643,7 +1651,7 @@ class Autoloader:
         Same color, or unknown: the profile's own figure. The nozzle was
         emptied by the unload and this is priming, not clearing.
 
-        Color change: the whole gear-nip-to-tip column has to leave, and that
+        Color change: the whole gear-nip-to-melt column has to leave, and that
         volume is th_gear_to_nozzle, an estimate. The error is asymmetric:
         under-purging puts the old color in the print, over-purging costs a
         few millimeters into the bucket.
@@ -1654,7 +1662,7 @@ class Autoloader:
         volume = self.th_gear_to_nozzle(path)
         if volume <= base:
             return base, "color change, profile figure already covers it"
-        return volume, ("color change — clearing the %.0fmm gear-to-tip column"
+        return volume, ("color change — clearing the %.0fmm gear-to-melt column"
                         % volume)
 
     def th_measured(self, path):

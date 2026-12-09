@@ -63,7 +63,7 @@ SA_RECOVER TOOL=0 TEMP=250
 4. Drives and extruder together past the gears. The toolhead sensor already
    reads the piece, so this goes by the measured toolhead distance rather than
    waiting for a sensor that is already on.
-5. Purges the column from the gear nip to the tip plus `purge_length`, at the
+5. Purges the column from the gear nip to the melt plus `purge_length`, at the
    melt rate, with a fixed upper bound. Watch the nozzle: the old color should
    give way to the new.
 6. Succeeds only when entry, extruder and toolhead sensors all read filament,
