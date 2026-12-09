@@ -1757,6 +1757,17 @@ export default class AutoloaderPanel extends Mixins(SaMixin) {
         this.syncCalStep()
     }
 
+    // NEW FILAMENT in the restore dialog: open that path's profile editor.
+    // Acts on the count changing (SA_PICK_MATERIAL), so a status refresh
+    // carrying the same request does not reopen it.
+    @Watch('saStatus.material_pick')
+    onMaterialPick(pick?: number[], old?: number[]): void {
+        if (!pick || pick.length !== 2 || pick[0] < 0) return
+        if (!old || old[1] === pick[1]) return
+        this.openPathModal(pick[0])
+        void this.openProfile()
+    }
+
     @Watch('saStatus.guide_open')
     onGuideOpenChange(open: boolean): void {
         // Not opened over a prompt that is waiting for an answer.

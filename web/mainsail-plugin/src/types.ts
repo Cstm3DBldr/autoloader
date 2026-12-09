@@ -22,6 +22,9 @@ export interface SAStatus {
     purge_length: number
     cal_state: string
     guide_open?: boolean
+    // [path, count] from SA_PICK_MATERIAL: open that path's profile editor
+    material_pick?: number[]
+    path_stash_labels?: string[]
     guide_step?: number
     guide_pages?: SAGuidePage[]
     cal_path: number

@@ -843,6 +843,16 @@ class Panel(ScreenPanel):
             if self._sel_path is not None:
                 GLib.idle_add(self._update_path_status)
 
+    def pick_material(self, path):
+        """Straight to *path*'s material list: NEW FILAMENT in the restore
+        dialog asked for it (sa_subscription)."""
+        self._sel_path = path
+        self._wz['path'] = path
+        self._populate_path_page()
+        self._update_path_status()
+        self._go_to_brand()
+        return False
+
     def _on_filament_inserted(self, path):
         self._screen.show_panel('sa_load_unload', 'Load / Unload')
         self._sel_path = path

@@ -71,6 +71,7 @@ def query_objects(screen, objects, callback):
 
 _watcher_installed = False
 _last_guide_open = False
+_last_material_pick = None  # count from material_pick, see autoloader.py
 _subscribed = False
 _last_cal_state    = None
 _last_entry        = []
@@ -228,7 +229,7 @@ def _on_status(screen, *args):
         return
 
 
-    global _dismissed_at_cal_state, _last_guide_open
+    global _dismissed_at_cal_state, _last_guide_open, _last_material_pick
     cal   = sa.get("cal_state")
     entry = sa.get("entry_filament")
 
@@ -241,6 +242,9 @@ def _on_status(screen, *args):
         if isinstance(entry, list):
             _last_entry = list(entry)
         _last_guide_open = bool(sa.get("guide_open", False))
+        pick = sa.get("material_pick")
+        if isinstance(pick, list) and len(pick) == 2:
+            _last_material_pick = pick[1]
         _initialized = True
         if _last_guide_open:
             logging.info(
@@ -279,6 +283,15 @@ def _on_status(screen, *args):
             # touchscreen returns to where it came from.
             GLib.idle_add(screen._menu_go_back)
 
+    # material_pick: NEW FILAMENT in the restore dialog asked for a path's
+    # material list. Acts on the count changing, like guide_open.
+    pick = sa.get("material_pick")
+    if (isinstance(pick, list) and len(pick) == 2
+            and pick[1] != _last_material_pick):
+        _last_material_pick = pick[1]
+        if int(pick[0]) >= 0:
+            GLib.idle_add(_open_material_pick, screen, int(pick[0]))
+
     # cal_state transition: post-load action popup. Calibration prompts need
     # nothing here; they use Klipper's action:prompt_* protocol, which
     # KlipperScreen renders itself.
@@ -316,6 +329,20 @@ def _on_status(screen, *args):
                     GLib.idle_add(
                         screen.show_panel, "sa_load_unload", "Load / Unload")
         _last_entry = list(entry)
+
+
+def _open_material_pick(screen, tool):
+    """Load / Unload on *tool*'s material list."""
+    from gi.repository import GLib
+    stack = getattr(screen, "_cur_panels", None) or []
+    if (stack[-1] if stack else None) != "sa_load_unload":
+        screen.show_panel("sa_load_unload", "Load / Unload")
+    panel = (getattr(screen, "panels", None) or {}).get("sa_load_unload")
+    if panel is not None and hasattr(panel, "pick_material"):
+        # After the panel has been built and shown, not during: a panel
+        # populated before show_all() is built but not drawn.
+        GLib.idle_add(panel.pick_material, tool)
+    return False
 
 
 def merge_objects(a, b):

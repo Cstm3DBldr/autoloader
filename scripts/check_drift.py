@@ -14,8 +14,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Poll and response callbacks are machinery, not operator commands, and
 # documenting them would invite someone to run them by hand mid-calibration.
-# Their descriptions start "Internal:", which keeps them out of COMMANDS.md.
-INTERNAL_COMMANDS = {"SA_ENCSPEED_STEP", "SA_ENDSTOP_POLL", "SA_SENSOR_POLL"}
+# SA_PICK_MATERIAL is a dialog button's plumbing: it asks the UIs to open a
+# path's material list. Their descriptions start "Internal:", which keeps
+# them out of COMMANDS.md.
+INTERNAL_COMMANDS = {"SA_ENCSPEED_STEP", "SA_ENDSTOP_POLL", "SA_SENSOR_POLL",
+                     "SA_PICK_MATERIAL"}
 
 failures = []
 

@@ -1060,6 +1060,10 @@ class Autoloader:
         # Profiles a wipe removed, kept so the removal is recoverable.
         self._stashed_profiles = {}
         self._stash_announced  = set()
+        # [path, count]: SA_PICK_MATERIAL asks every UI to open that path's
+        # material list. The count changes on each request, so a UI acts on
+        # the change and not on the value.
+        self._material_pick    = [-1, 0]
         # Set by sa_sequences while it holds the nozzle light white, and while
         # a recovery unloads without its what-next dialog.
         self._worklight_path = None
@@ -2141,12 +2145,25 @@ class Autoloader:
         self.show_dialog(
             "T%d: same filament as before?" % path,
             ["T%d's last profile, %s, was cleared because %s." % (path, label,
-                                                                 why),
-             "A different filament: CLOSE, then set its material."],
-            "Same spool or an identical roll in T%d? RESTORE puts back %s."
-            % (path, label),
+                                                                 why)],
+            "Same spool or an identical roll in T%d? RESTORE puts back %s. "
+            "A different one: NEW FILAMENT." % (path, label),
             buttons=[("RESTORE", "SA_RESTORE_PROFILE TOOL=%d CLOSE=1" % path,
-                      "primary")])
+                      "primary"),
+                     ("NEW FILAMENT", "SA_PICK_MATERIAL TOOL=%d CLOSE=1" % path,
+                      "secondary")])
+
+    def _cmd_pick_material(self, gcmd):
+        """SA_PICK_MATERIAL TOOL=N [CLOSE=1]: open N's material list on
+        every UI, through the status object, the way SA_GUIDE opens the
+        guide."""
+        path = gcmd.get_int('TOOL', minval=0, maxval=self.num_paths - 1)
+        self._material_pick = [path, int(self._material_pick[1]) + 1]
+        if gcmd.get_int('CLOSE', 0, minval=0, maxval=1):
+            self.gcode.respond_raw("// action:prompt_end")
+        gcmd.respond_info(
+            "SA: Set T%d's material: the touchscreen and the web panel open "
+            "its list." % path)
 
     def _clear_material_profile(self, path, reason=""):
         """Wipe the stored filament profile for one path, and persist it.
@@ -2649,6 +2666,11 @@ class Autoloader:
              "goes back in. Never automatic: inserting filament into a path "
              "whose profile was wiped asks with a RESTORE button instead. "
              "TOOL=N [CLOSE=1 also closes the dialog it was pressed in]"),
+            ('SA_PICK_MATERIAL',
+             self._cmd_pick_material,
+             "Internal: open a path's material list on the touchscreen and "
+             "the web panel; the NEW FILAMENT button of the restore dialog. "
+             "TOOL=N [CLOSE=1]"),
             ('SA_HIGH_SPEED',
              self._cmd_high_speed,
              "Blast at the encoder's measured top speed, or slow for a first "
@@ -3463,6 +3485,7 @@ class Autoloader:
                                         or '')
                                     if self._stashed_profiles.get(i) else ''
                                     for i in range(self.num_paths)],
+            'material_pick'      : list(self._material_pick),
             'feed_speed'              : self.feed_speed,
             # Live: what the drive is being commanded at right now, and 0
             # once that move has finished. See SAMotion.note_drive_speed.
