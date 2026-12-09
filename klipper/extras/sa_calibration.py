@@ -2604,7 +2604,11 @@ class SACalibration:
                                                  for r in ratios))
                             + NL
                             + "Was %.4f, %+.2f%%."
-                              % (orig_rd, (new_rd / orig_rd - 1.0) * 100.0)))
+                              % (orig_rd, (new_rd / orig_rd - 1.0) * 100.0)),
+                    # Say what each button does: a bare YES under a long
+                    # body reads as "carry on", not "write this value".
+                    choices=[("SAVE %.4f" % new_rd, "yes", "primary"),
+                             ("DON'T SAVE", "no", "secondary")])
             else:
                 # Back to the datum. The pass left the tip proud of the gate by
                 # what was measured, so wind that back before releasing rather
@@ -2896,7 +2900,9 @@ class SACalibration:
                                          for r in ratios))
                             + NL
                             + "Was %.5f, %+.1f%%."
-                              % (orig_mpp, (new_mpp / orig_mpp - 1.0) * 100.0)))
+                              % (orig_mpp, (new_mpp / orig_mpp - 1.0) * 100.0)),
+                    choices=[("SAVE %.5f" % new_mpp, "yes", "primary"),
+                             ("DON'T SAVE", "no", "secondary")])
             else:
                 # Drive it back first, then release so the knob can do the
                 # last few mm against the gate.
