@@ -678,13 +678,15 @@ class SACalibration:
                   "hotend or extruder moves every one of these."]},
 
         {'title': "Full speed", 'status': 'high_speed',
-         'hint': "Load and unload every path once at this slow speed and "
-                 "watch each one work. When they all have, turn on full "
-                 "speed -- that finishes the guide. The same switch is in "
+         'hint': "Test each path with its button below: a parked path "
+                 "loads and a loaded one unloads. Do each once at slow speed "
+                 "and watch it work, then turn on full speed and do them "
+                 "again -- that finishes the guide. The same switch is in "
                  "Settings, for troubleshooting later.",
          'buttons': [("FULL SPEED ON", "SA_HIGH_SPEED ENABLE=1"),
                      ("SLOW", "SA_HIGH_SPEED ENABLE=0")],
-         'grid': None,
+         # Resolved per path by _load_test_cell: the action follows the state.
+         'grid': ('path_states', None, 'load_test'),
          'expect': ["Slow, every blast and unload blast runs at feed_speed, "
                     "so a first load is the whole sequence at a pace you can "
                     "follow. Nothing else about it changes.",
@@ -1107,6 +1109,18 @@ class SACalibration:
             return ("Max %.0fmm/s — blasts at this speed" % mx, 'ok')
         return ("", 'idle')
 
+    @staticmethod
+    def _load_test_cell(t, state):
+        """Full speed page: path *t*'s button loads it when parked and
+        unloads it when loaded, and its label says which it will do."""
+        s = str(state or 'unknown')
+        if s in ('loaded', 'low'):
+            return {'tool': t, 'value': "%s \u00b7 UNLOAD" % s, 'done': True,
+                    'gcode': "SA_UNLOAD TOOL=%d" % t}
+        word = 'parked' if s == 'partial' else s
+        return {'tool': t, 'value': "%s \u00b7 LOAD" % word, 'done': False,
+                'gcode': "SA_LOAD TOOL=%d" % t}
+
     def guide_pages(self, st):
         """The whole guide, resolved, for whichever UI is asking.
 
@@ -1126,6 +1140,7 @@ class SACalibration:
                bool(st.get('endstop_ok')),
                st.get('drive_rotation_distance'), st.get('encoder_max_speed'),
                tuple(st.get('encoder_max_speeds') or ()),
+               tuple(st.get('path_states') or ()),
                bool(st.get('high_speed_moves')), st.get('blast_speed'),
                st.get('servo_engaged_angle'), st.get('servo_disengaged_angle'),
                st.get('drive_dir_invert'), st.get('selector_dir_invert'),
@@ -1146,6 +1161,9 @@ class SACalibration:
                 cells = []
                 for t in range(num):
                     v = vals[t] if t < len(vals) else None
+                    if cmd == 'load_test':
+                        cells.append(self._load_test_cell(t, v))
+                        continue
                     # A pass/fail field has no number to print, so its format
                     # is the word itself. Anything with a placeholder is a
                     # measurement and gets formatted.
