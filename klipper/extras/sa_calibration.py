@@ -2691,7 +2691,8 @@ class SACalibration:
             detail=("The drive gear is holding the filament and the motor is "
                     "released, so the knob feeds it by hand." + NL
                     + "Then it feeds until the encoder reads %.0fmm and you "
-                      "measure what came out." % length))
+                      "measure what came out." % length),
+            choices=[("TIP IS FLUSH", "yes", "primary")])
 
     def _enc_respond(self, gcmd, state, value):
         owner  = self.owner
@@ -2837,7 +2838,8 @@ class SACalibration:
                                   "when measured." + NL + NL
                                 + "It is wound back for you — nudge the last "
                                   "%.0fmm flush and run the three again."
-                                  % self._ENC_CAL_LEAVE))
+                                  % self._ENC_CAL_LEAVE),
+                        choices=[("TIP IS FLUSH", "yes", "primary")])
                     return
 
                 # Before the gear lets go, or there is nothing to drive the
@@ -2869,7 +2871,8 @@ class SACalibration:
                     "SA_RESPOND VALUE=yes",
                     detail=("Wound back for you; the motor is released and the "
                             "gear is still holding, so the knob does the rest."
-                            + NL + "Pass %d of 3 next." % (attempt + 1)))
+                            + NL + "Pass %d of 3 next." % (attempt + 1)),
+                    choices=[("TIP IS FLUSH", "yes", "primary")])
 
         elif state.startswith('enc_save_'):
             new_mpp  = data['best_mpp']
