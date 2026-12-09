@@ -1186,8 +1186,8 @@ class SACalibration:
         self._clear()
         self._to_guide(
             gcmd, step_n or 1,
-            "SA CAL: %s done for path %d of %d. The guide shows which paths "
-            "are still to do." % (label, int(path) + 1,
+            "SA CAL: %s done for T%d (%d of %d). The guide shows which paths "
+            "are still to do." % (label, int(path), int(path) + 1,
                                   int(self.owner.num_paths)))
 
     def _offer_next(self, gcmd, cmd, note=None):

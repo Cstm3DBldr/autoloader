@@ -1361,6 +1361,13 @@ class Autoloader:
                     self._announce_stash(i)
                 else:
                     self._entry_prev[i] = False
+                    # A calibration empties an entry on purpose (the entry
+                    # sensor test asks for exactly that), so neither clock
+                    # below runs while one owns the machine. A path still
+                    # clear afterwards is caught on the next pass, its
+                    # debounce long expired.
+                    if self.cal_owns_machine():
+                        continue
                     # Sensor clear. Two clocks run here:
                     #  * a path that believed it held filament has lost it:
                     #    a removal, and the profile goes once the runout

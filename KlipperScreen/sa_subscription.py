@@ -294,13 +294,27 @@ def _on_status(screen, *args):
                 screen.show_panel, "sa_post_load", "Autoloader Action")
         _last_cal_state = cal
 
-    # Entry sensor rising edge (filament inserted): load/unload panel.
+    # Entry sensor rising edge (filament inserted): load/unload panel. Not
+    # while the guide is open or a calibration runs: their steps insert
+    # filament on purpose (the entry sensor test asks for exactly that), and
+    # the panel would bury the step's prompt and, by leaving the guide panel,
+    # close the guide.
     if isinstance(entry, list):
+        stack = getattr(screen, "_cur_panels", None) or []
+        busy = (_last_guide_open
+                or (stack[-1] if stack else None) == "sa_calibration_guide"
+                or (bool(_last_cal_state)
+                    and _last_cal_state not in ("load_purge", "unload_done")))
         for i, active in enumerate(entry):
             was = _last_entry[i] if i < len(_last_entry) else False
             if not was and active:
-                GLib.idle_add(
-                    screen.show_panel, "sa_load_unload", "Load / Unload")
+                if busy:
+                    logging.info("sa_subscription: T%d inserted during the "
+                                 "guide or a calibration -- load/unload panel "
+                                 "not opened" % i)
+                else:
+                    GLib.idle_add(
+                        screen.show_panel, "sa_load_unload", "Load / Unload")
         _last_entry = list(entry)
 
 
