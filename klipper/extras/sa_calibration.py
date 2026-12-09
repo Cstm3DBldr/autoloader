@@ -592,8 +592,9 @@ class SACalibration:
                     "Testing all paths lists them side by side so a slow one "
                     "stands out, and any of them can be retested alone. A "
                     "loaded or empty path is skipped and listed.",
-                    "The shared speed saved at the end is the slowest path's, "
-                    "counting paths tested before as well as this run's."],
+                    "The results screen asks before saving anything. The "
+                    "shared speed it saves is the slowest path's, counting "
+                    "paths tested before as well as this run's."],
          'warn': ["A path loaded to its toolhead is refused: unload it first. "
                   "Each pass feeds up to 70% of the Bowden forward from the "
                   "gate, which a loaded path has no room for.",
@@ -3647,11 +3648,12 @@ class SACalibration:
         safe = max_pass * 0.80 if max_pass else 0.0
         ref  = d.get('ref_ratio') or 1.0
         scale_off = (1.0 - ref) * 100.0        # +ve = reads low at every speed
+        # Held until the results screen's SAVE, never written here: a test
+        # run to diagnose a bad encoder must not lower a working machine's
+        # speed by itself.
         d.setdefault('results', {})[path] = {
             'max': max_pass, 'safe': safe, 'scale': scale_off,
             'rows': list(d.get('per_speed', []))}
-        if max_pass:
-            self._save_variable('encoder_max_speed_%d' % path, '%.1f' % safe)
 
         owner._cal_state = 'enc_speed_done'
         more = bool(d.get('queue'))
@@ -3721,24 +3723,67 @@ class SACalibration:
                 note = (NL + NL + "The channels agree closely, which is what a "
                                   "healthy build looks like.")
 
+        new, shared, shared_old = self._encspeed_plan(d)
         buttons = [("RETEST T%d" % p, "re:%d" % p, "secondary")
                    for p in sorted(res)]
-        buttons.append(("DONE", "done", "primary"))
+        if new:
+            buttons.append(("SAVE", "done", "primary"))
+            buttons.append(("DON'T SAVE", "discard", "secondary"))
+            writes = ", ".join("T%d %.0fmm/s" % (p, new[p]) for p in sorted(new))
+            if shared_old > 0.0 and abs(shared - shared_old) < 0.5:
+                share = "the shared speed stays %.0fmm/s" % shared
+            elif shared_old > 0.0:
+                share = ("the shared speed goes from %.0f to %.0fmm/s"
+                         % (shared_old, shared))
+            else:
+                share = "the shared speed becomes %.0fmm/s" % shared
+            plan = "SAVE writes %s; %s." % (writes, share)
+        else:
+            buttons.append(("CLOSE", "discard", "secondary"))
+            plan = "No path counted accurately, so there is nothing to save."
         owner._cal_state = 'enc_speed_all'
-        slowest = ("shared speed %.0fmm/s (slowest path)" % (min(speeds) * 0.8)
-                   if speeds else "no path counted accurately")
         self._emit_ui_prompt(
             gcmd, self._ui_title(),
-            ("Encoder speed — all paths"
+            ("Encoder speed — results"
              + NL + NL.join(rows) + note + NL + NL
+             + plan + NL + NL
              + "Inspect, clean or repair a path and retest just that one; the "
-               "others keep their results."),
+               "others keep their results."
+             + (" Nothing is saved until you press SAVE." if new else "")),
             buttons,
             footer=[("STOP", "abort", "error")],
             columns=3,
-            # The shared speed is the whole point of the sweep: every path runs
-            # at the slowest one's pace, so that is the number to carry away.
-            ks_line="All paths done — %s" % slowest)
+            # What SAVE will write is the question this screen asks, so it is
+            # the line the touchscreen keeps.
+            ks_line=plan)
+
+    def _encspeed_plan(self, d):
+        """What SAVE would write: ({path: speed} from this run, the shared
+        speed afterwards, the shared speed now).
+
+        The shared speed is the slowest of every path's figure, not only this
+        run's: retesting one path must not lift it above a slower path tested
+        before.
+        """
+        owner = self.owner
+        sv = owner.printer.lookup_object('save_variables', None)
+        got = sv.allVariables if sv else {}
+
+        def num(key):
+            try:
+                return float(got.get(key, 0.0) or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        new = {p: float(r['safe'])
+               for p, r in (d.get('results') or {}).items() if r.get('safe')}
+        per = {}
+        for p in range(owner.num_paths):
+            if num('encoder_max_speed_%d' % p) > 0.0:
+                per[p] = num('encoder_max_speed_%d' % p)
+        per.update(new)
+        shared = min(per.values()) if per else 0.0
+        return new, shared, num('encoder_max_speed')
 
     def _encspeed_respond(self, gcmd, state, value):
         owner = self.owner
@@ -3760,33 +3805,28 @@ class SACalibration:
                     return
                 self._encspeed_run(gcmd, p)
                 return
-            # Every path's figure, not only this run's: retesting one path
-            # must not lift the shared speed above a slower path tested before.
-            per = {}
-            sv = owner.printer.lookup_object('save_variables', None)
-            for p in range(owner.num_paths):
-                try:
-                    v = float(sv.allVariables.get(
-                        'encoder_max_speed_%d' % p, 0.0)) if sv else 0.0
-                except (TypeError, ValueError):
-                    v = 0.0
-                if v > 0.0:
-                    per[p] = v
-            for p, r in (d.get('results') or {}).items():
-                if r.get('safe'):
-                    per[p] = r['safe']
-            best = list(per.values())
+            new, shared, shared_old = self._encspeed_plan(d)
             self._clear()
-            if best:
-                # The Bowden blast uses one number for the machine, so the
-                # slowest channel sets it -- the fastest would outrun the worst
-                # path every time it was used.
-                slowest = min(best)
-                self._save_variable('encoder_max_speed', '%.1f' % slowest)
-                gcmd.respond_info(
-                    "SA CAL: encoder_max_speed=%.0fmm/s saved (the slowest "
-                    "channel; a shared speed has to suit the worst path)."
-                    % slowest)
+            if v != 'done' or not new:
+                self._to_guide(
+                    gcmd,
+                    self._step_for_command('SA_CALIBRATE_ENCODER_SPEED') or 1,
+                    "SA CAL: Not saved. The encoder speeds stay as they were"
+                    + (" (shared %.0fmm/s)." % shared_old
+                       if shared_old > 0.0 else "."))
+                return
+            batch = dict(('encoder_max_speed_%d' % p, '%.1f' % sp)
+                         for p, sp in new.items())
+            # The Bowden blast uses one number for the machine, so the
+            # slowest channel sets it -- the fastest would outrun the worst
+            # path every time it was used.
+            batch['encoder_max_speed'] = '%.1f' % shared
+            self._save_variables(batch)
+            gcmd.respond_info(
+                "SA CAL: Saved %s; encoder_max_speed=%.0fmm/s (the slowest "
+                "path; a shared speed has to suit the worst one)."
+                % (", ".join("T%d %.0fmm/s" % (p, new[p]) for p in sorted(new)),
+                   shared))
             self._offer_next(gcmd, 'SA_CALIBRATE_ENCODER_SPEED')
             return
 
@@ -4189,6 +4229,29 @@ class SACalibration:
         v     = str(value).strip().lower()
         b     = float(owner._cal_data.get('b', 0.0))
 
+        if state.startswith('thg_save_'):
+            d = owner._cal_data
+            if self._yes(value):
+                a, b, c = float(d['a']), float(d['b']), float(d['c'])
+                self._save_variables({
+                    'sensor_to_toolhead_%d' % path: round(c, 2),
+                    'toolhead_to_nozzle_%d' % path: round(b, 2),
+                    'sensor_to_gear_%d'     % path: round(a, 2),
+                })
+                owner._sensor_to_toolhead[path] = c
+                owner._toolhead_to_nozzle[path] = b
+                owner._sensor_to_gear[path]     = a
+                gcmd.respond_info(
+                    "SA CAL: Toolhead geometry for T%d saved — used from the "
+                    "next load, no restart needed." % path)
+                self._thg_offer_unload(gcmd, path, "Saved.")
+            else:
+                gcmd.respond_info(
+                    "SA CAL: Not saved. T%d keeps its earlier toolhead "
+                    "measurements." % path)
+                self._thg_offer_unload(gcmd, path, "Not saved.")
+            return
+
         if v in ('coarse', 'fine'):
             step = self._THG_COARSE if v == 'coarse' else self._THG_FINE
             if b + step > self._THG_NOZZLE_MAX:
@@ -4224,12 +4287,12 @@ class SACalibration:
                     "SA CAL: The extruder was asked for %.1fmm and the encoder "
                     "saw %.1fmm. It is pulling filament through the whole "
                     "Bowden on its own here, so the difference is slip — the "
-                    "measured figure is the one being saved." % (b, enc_b))
+                    "measured figure is the one used." % (b, enc_b))
             b = enc_b
         else:
             gcmd.respond_info(
                 "SA CAL: The encoder saw nothing during the nozzle hunt, so "
-                "the commanded %.1fmm is being saved instead. Worth a look: "
+                "the commanded %.1fmm is used instead. Worth a look: "
                 "this lane's encoder should count whatever moves." % b)
 
         # The operator presses until filament shows, so the tip crossed the
@@ -4253,18 +4316,10 @@ class SACalibration:
             # Both readings are the same span from the same datum; average
             # them rather than keep whichever came first.
             gcmd.respond_info(
-                "SA CAL: Two readings of that span, %.2f and %.2f — saving "
+                "SA CAL: Two readings of that span, %.2f and %.2f — using "
                 "the mean %.2fmm." % (c, c2, (c + c2) / 2.0))
             c = (c + c2) / 2.0
         a = float(owner._cal_data.get('a', 0.0))
-        self._save_variables({
-            'sensor_to_toolhead_%d' % path: round(c, 2),
-            'toolhead_to_nozzle_%d' % path: round(b, 2),
-            'sensor_to_gear_%d'     % path: round(a, 2),
-        })
-        owner._sensor_to_toolhead[path] = c
-        owner._toolhead_to_nozzle[path] = b
-        owner._sensor_to_gear[path]     = a
 
         nozzle_to_sensor = b + c
         gear_to_nozzle   = max(0.0, c - a) + b
@@ -4295,13 +4350,38 @@ class SACalibration:
 
         self._thg_cooldown(gcmd, path)
 
-        # Offer to unload before moving on: measuring every path with one
-        # roll means taking it back out of each head.
+        # Asked, never assumed, like every other calibration: the heater is
+        # already off, so the nozzle cools while this is read.
+        def was(lst):
+            try:
+                return float(lst[path] or 0.0)
+            except (IndexError, TypeError, ValueError):
+                return 0.0
+        owner._cal_data  = {'path': path, 'a': a, 'b': b, 'c': c}
+        owner._cal_state = 'thg_save_%d' % path
+        self._prompt(
+            gcmd,
+            "Save T%d's toolhead measurements?" % path,
+            "SA_RESPOND VALUE=yes",
+            "SA_RESPOND VALUE=no",
+            detail=("Sensor to gears %.1fmm (was %.1f)" % (a, was(owner._sensor_to_gear))
+                    + NL + "Between the sensors %.1fmm (was %.1f)"
+                    % (c, was(owner._sensor_to_toolhead))
+                    + NL + "Toolhead sensor to tip %.1fmm (was %.1f)"
+                    % (b, was(owner._toolhead_to_nozzle))
+                    + NL + "The heater is off and cooling."),
+            choices=[("SAVE", "yes", "primary"),
+                     ("DON'T SAVE", "no", "secondary")])
+
+    def _thg_offer_unload(self, gcmd, path, lead):
+        """Offer to unload before moving on: measuring every path with one
+        roll means taking it back out of each head."""
+        owner = self.owner
         owner._cal_data  = {'path': path}
         owner._cal_state = 'thg_unload_%d' % path
         self._prompt(
             gcmd,
-            "Measured. Unload this path so the roll can move to the next one?",
+            "%s Unload this path so the roll can move to the next one?" % lead,
             "SA_RESPOND VALUE=unload",
             "SA_RESPOND VALUE=keep",
             detail="The nozzle is already cooling. Unloading now forms a tip "
@@ -4320,8 +4400,7 @@ class SACalibration:
             except Exception:
                 logging.exception("SA CAL: unload after SA_CALIBRATE_TOOLHEAD failed")
                 gcmd.respond_info(
-                    "SA CAL: That unload did not complete — see above. The "
-                    "measurement is saved either way.")
+                    "SA CAL: That unload did not complete — see above.")
             return
         self._offer_next_path(
             gcmd, path,
@@ -4378,6 +4457,27 @@ class SACalibration:
         motion = owner.motion
         data   = owner._cal_data
         path   = int(state.rsplit('_', 1)[-1])
+
+        if state.startswith('bow_save_'):
+            avg = float(data.get('avg', 0.0))
+            old = float(data.get('old', 0.0))
+            if self._yes(value) and avg > 0.0:
+                owner._bowden_lengths[path] = avg
+                self._save_variable('bowden_length_%d' % path, '%.2f' % avg)
+                gcmd.respond_info(
+                    "SA CAL: bowden_length_%d=%.2fmm saved — effective "
+                    "immediately, no restart needed." % (path, avg))
+                self._offer_next_path(gcmd, path,
+                                      'SA_CALIBRATE_BOWDEN TOOL=%d',
+                                      'Bowden length')
+                return
+            self._clear()
+            self._to_guide(
+                gcmd,
+                self._step_for_command('SA_CALIBRATE_BOWDEN') or 1,
+                "SA CAL: Not saved. bowden_length_%d stays %.2fmm."
+                % (path, old))
+            return
 
         if state.startswith('bow_est_'):
             try:
@@ -4459,15 +4559,9 @@ class SACalibration:
                 # Phase 2: quick to midpoint of remainder — single move, no sensor check
                 motion.drive_move(quick_end - blast_end, speed=quick_speed)
 
-                # Phase 3: sensor polling from quick_end until triggered or overshoot limit
-                triggered = False
-                inched    = 0.0
-                while not triggered and inched < inch_limit:
-                    motion.drive_move(owner.feed_step_size, speed=approach_speed)
-                    inched += owner.feed_step_size
-                    owner.reactor.pause(owner.reactor.monotonic() + owner.sensor_delay)
-                    if owner._extruder_sensor_active(path):
-                        triggered = True
+                # Phase 3: from quick_end to the extruder sensor, stopping on it
+                triggered = self._bow_approach(
+                    gcmd, path, enc, inch_limit, approach_speed)
 
                 if not triggered:
                     motion.servo_disengage()
@@ -4491,19 +4585,96 @@ class SACalibration:
             trials     = data['trials']
             avg_length = sum(trials) / len(trials)
             spread     = max(trials) - min(trials)
+            old        = float(owner._bowden_lengths[path] or 0.0)
 
             gcmd.respond_info(
                 "SA CAL: Bowden path %d — trials %s\n"
-                "  Average: %.2fmm  Spread: %.2fmm%s"
-                % (path, [round(x, 2) for x in trials], avg_length, spread,
-                   "  <- high, check sensor bounce" if spread > 3.0 else ""))
+                "  Average: %.2fmm  Spread: %.2fmm"
+                % (path, [round(x, 2) for x in trials], avg_length, spread))
 
-            # Update live state and persist immediately
-            owner._bowden_lengths[path] = avg_length
-            self._save_variable('bowden_length_%d' % path, '%.2f' % avg_length)
-            self._clear()
+            # Asked, never assumed: someone chasing an encoder fault runs this
+            # to see what it reads, and a bad reading saved over a good one
+            # breaks a path that was working.
+            data['avg'] = avg_length
+            data['old'] = old
+            owner._cal_state = 'bow_save_%d' % path
+            if spread > self._BOW_SPREAD_MAX:
+                verdict = ("They should agree within %.0fmm. A slip at the "
+                           "drive gear or a snag in the tube on one trial "
+                           "does this: run it again rather than save."
+                           % self._BOW_SPREAD_MAX)
+            else:
+                verdict = "They agree within the encoder's resolution."
+            was = ("Saved now: %.1fmm (%+.1fmm)." % (old, avg_length - old)
+                   if old > 0.0 else "Nothing is saved for T%d yet." % path)
+            self._prompt(gcmd,
+                "Save Bowden length %.1fmm for T%d?" % (avg_length, path),
+                "SA_RESPOND VALUE=yes",
+                "SA_RESPOND VALUE=no",
+                detail=("Trials %s mm, spread %.1fmm. %s"
+                        % (", ".join("%.1f" % t for t in trials), spread,
+                           verdict)
+                        + NL + was),
+                choices=[("SAVE %.1fmm" % avg_length, "yes", "primary"),
+                         ("DON'T SAVE", "no", "secondary")])
+            return
+
+    # Three sensor-stopped trials land within a count or so of each other at
+    # each end, about 1mm a count; more than this means one trial slipped.
+    _BOW_SPREAD_MAX = 3.0
+    # Step of the polled fallback's second, fine approach. A polled step can
+    # only say the edge is somewhere inside it, so the step is the resolution.
+    _BOW_FINE_STEP = 1.0
+
+    def _bow_approach(self, gcmd, path, enc, limit, speed):
+        """Feed to *path*'s extruder sensor and stop on it. True if reached.
+
+        A sensor-stopped move where the path has one, the same move a load
+        makes: the drive stops on the sensor's edge, so the encoder reading
+        is the length to about a count. Polling in feed_step_size steps could
+        only say the edge was somewhere inside the last 10mm, and where that
+        grid fell depended on where the trial started: one T2 run read
+        1447.08, 1451.87, 1451.87, the first trial 5 counts off the others.
+        """
+        owner  = self.owner
+        motion = owner.motion
+        start  = enc.get_distance()
+        try:
+            res = motion.drive_to_sensor(path, limit, speed)
+        except Exception as e:
+            # As in the load: anything but a real shutdown falls back to
+            # polling from wherever the drive stopped.
+            if owner.printer.is_shutdown():
+                raise
+            logging.exception(
+                "SA CAL: sensor-stopped approach failed on path %d", path)
             gcmd.respond_info(
-                "SA CAL: bowden_length_%d=%.2fmm saved — "
-                "effective immediately, no restart needed." % (path, avg_length))
-            self._offer_next_path(gcmd, path,
-                                  'SA_CALIBRATE_BOWDEN TOOL=%d', 'Bowden length')
+                "SA CAL: The sensor-stopped move failed (%s); finishing by "
+                "polling instead." % e)
+            res = None
+        if res is not None:
+            return bool(res[0])
+
+        def poll(step, budget):
+            moved = 0.0
+            while moved < budget:
+                if owner._extruder_sensor_active(path):
+                    return True
+                motion.drive_move(step, speed=speed)
+                moved += step
+                owner.reactor.pause(
+                    owner.reactor.monotonic() + owner.sensor_delay)
+            return owner._extruder_sensor_active(path)
+
+        # No sensor endstop: find the edge coarsely, back off past it, and
+        # come up to it again a millimeter at a time.
+        coarse = float(owner.feed_step_size)
+        remaining = max(0.0, limit - (enc.get_distance() - start))
+        if not poll(coarse, remaining):
+            return False
+        back = coarse + 2.0
+        enc.set_direction(forward=False)
+        motion.drive_move(-back, speed=speed)
+        enc.set_direction(forward=True)
+        owner.reactor.pause(owner.reactor.monotonic() + owner.sensor_delay)
+        return poll(self._BOW_FINE_STEP, back + coarse)
