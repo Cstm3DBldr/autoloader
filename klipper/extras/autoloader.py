@@ -2133,6 +2133,11 @@ class Autoloader:
         if (self._cal_state is not None
                 or self._print_state() in ('printing', 'paused')):
             return
+        # Nor while an auto-park is queued or running, which it is right
+        # after an insert: the buttons run gcode, which waits for the park,
+        # so a press sat for 16s on the Voron before anything happened.
+        if self._park_active or self._park_queue:
+            return
         self._stash_announced.add(path)
         label = self._profile_label(prof)
         why = prof.get('cleared_because', 'no reason given')
