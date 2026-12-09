@@ -2020,6 +2020,16 @@ class Autoloader:
         so this asks rather than assumes.
         """
         path = gcmd.get_int('TOOL', minval=0, maxval=self.num_paths - 1)
+        try:
+            self._restore_profile(gcmd, path)
+        finally:
+            # Pressed in the dialog _announce_stash shows: close it whatever
+            # the outcome, since a refusal is said on the console. Not the
+            # default, so a restore typed during another dialog keeps it.
+            if gcmd.get_int('CLOSE', 0, minval=0, maxval=1):
+                self.gcode.respond_raw("// action:prompt_end")
+
+    def _restore_profile(self, gcmd, path):
         prof = self._stashed_profiles.get(path)
         if not prof:
             gcmd.respond_info(
@@ -2111,13 +2121,32 @@ class Autoloader:
             return
         if path in self._stash_announced:
             return
+        # A dialog replaces whatever prompt is up: a calibration's question,
+        # a load's PURGE MORE, or the pause dialog that says why a print
+        # stopped. Left unmarked, so it is asked on the first monitor pass
+        # with the machine free; the monitor calls this every pass while the
+        # path has filament.
+        if (self._cal_state is not None
+                or self._print_state() in ('printing', 'paused')):
+            return
         self._stash_announced.add(path)
+        label = self._profile_label(prof)
+        why = prof.get('cleared_because', 'no reason given')
         self.gcode.respond_info(
             "SA: T%d has filament but no profile. The last one (%s) was cleared "
             "because %s — SA_RESTORE_PROFILE TOOL=%d puts it back, if that is "
-            "the same spool."
-            % (path, self._profile_label(prof),
-               prof.get('cleared_because', 'no reason given'), path))
+            "the same spool." % (path, label, why, path))
+        # Asked, never assumed (see _cmd_restore_profile). The operator has
+        # the spool in hand now, the one moment they can say.
+        self.show_dialog(
+            "T%d: same filament as before?" % path,
+            ["T%d's last profile, %s, was cleared because %s." % (path, label,
+                                                                 why),
+             "A different filament: CLOSE, then set its material."],
+            "Same spool or an identical roll in T%d? RESTORE puts back %s."
+            % (path, label),
+            buttons=[("RESTORE", "SA_RESTORE_PROFILE TOOL=%d CLOSE=1" % path,
+                      "primary")])
 
     def _clear_material_profile(self, path, reason=""):
         """Wipe the stored filament profile for one path, and persist it.
@@ -2615,7 +2644,11 @@ class Autoloader:
              "AUTOLOADER_GUIDE macro does). [OPEN=0|1] [STEP=n] [DIALOG=0|1]"),
             ('SA_RESTORE_PROFILE',
              self._cmd_restore_profile,
-             "Put back the filament profile a wipe removed. TOOL=N"),
+             "Put back the filament profile a wipe removed, after a run-out "
+             "or a roll taken out, when the same spool or an identical roll "
+             "goes back in. Never automatic: inserting filament into a path "
+             "whose profile was wiped asks with a RESTORE button instead. "
+             "TOOL=N [CLOSE=1 also closes the dialog it was pressed in]"),
             ('SA_HIGH_SPEED',
              self._cmd_high_speed,
              "Blast at the encoder's measured top speed, or slow for a first "
@@ -3421,6 +3454,15 @@ class Autoloader:
             'path_load_temps'    : list(self.path_load_temps),
             'path_purge_speeds'  : list(self.path_purge_speeds),
             'path_purge_lengths' : list(self.path_purge_lengths),
+            # What a wipe kept aside, per path, '' where nothing is: the UIs
+            # offer it as RESTORE on a path with filament and no profile.
+            'path_stash_labels'  : [self._profile_label(self._stashed_profiles[i])
+                                    if self._stashed_profiles.get(i) else ''
+                                    for i in range(self.num_paths)],
+            'path_stash_hexes'   : [str(self._stashed_profiles[i].get('color_hex')
+                                        or '')
+                                    if self._stashed_profiles.get(i) else ''
+                                    for i in range(self.num_paths)],
             'feed_speed'              : self.feed_speed,
             # Live: what the drive is being commanded at right now, and 0
             # once that move has finished. See SAMotion.note_drive_speed.

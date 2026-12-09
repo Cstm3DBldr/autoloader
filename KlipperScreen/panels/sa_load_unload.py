@@ -91,6 +91,7 @@ class Panel(ScreenPanel):
         self._path_states      = []
         self._path_hexes       = []
         self._path_mats        = []
+        self._stash_labels     = []
         self._path_color_types = []
         self._path_hex2s       = []
         self._path_hex3s       = []
@@ -441,8 +442,11 @@ class Panel(ScreenPanel):
         else:
             swatch_mu = ''
         # Only when the missing profile is what keeps LOAD off.
-        hint = ('  \u2014 Set material to enable LOAD'
-                if not self._has_profile(i) and _ps.can_load(state) else '')
+        hint = ''
+        if not self._has_profile(i) and _ps.can_load(state):
+            hint = ('  \u2014 MATERIAL to restore or set it'
+                    if self._stash_label(i) else
+                    '  \u2014 Set material to enable LOAD')
         self._path_status.set_markup(
             '<span foreground="%s"><b>T%d</b></span>%s  %s%s%s'
             % (_LIME, i, swatch_mu, state.upper(), info, hint))
@@ -460,11 +464,31 @@ class Panel(ScreenPanel):
         brands = _db.scan_brands(_BRANDS_DIR)
         page = self._pages['brand']
         page['hdr'].set_text("T%d \u2014 Select Brand" % self._sel_path)
-        self._fill_list(page['vbox'], [
-            (name, self._select_brand, (name, fpath))
-            for name, fpath in brands
-        ])
+        items = [(name, self._select_brand, (name, fpath))
+                 for name, fpath in brands]
+        stash = self._stash_label(self._sel_path)
+        if stash and not self._has_profile(self._sel_path):
+            # The profile a wipe kept aside, first: a run-out swapped for an
+            # identical roll is the usual reason to be here. Shortened, since
+            # a label wider than the list widens the whole screen.
+            if len(stash) > 40:
+                stash = stash[:39] + "\u2026"
+            items.insert(0, ("\u21ba RESTORE  " + stash, self._restore_stash,
+                             self._sel_path))
+        self._fill_list(page['vbox'], items)
         self._show_page('brand')
+
+    def _stash_label(self, path):
+        """The profile a wipe kept aside on *path*, or ''."""
+        if path is None or path >= len(self._stash_labels):
+            return ''
+        return self._stash_labels[path] or ''
+
+    def _restore_stash(self, widget, path):
+        # The printer refuses if the path has a profile again by now, and
+        # says so; the status update that follows redraws the path page.
+        self._gcode("SA_RESTORE_PROFILE TOOL=%d" % path)
+        self._show_page('path')
 
     def _select_brand(self, widget, args):
         name, fpath = args
@@ -752,6 +776,7 @@ class Panel(ScreenPanel):
         self._path_states      = sa.get("path_states",      ['unknown'] * num)
         self._path_hexes       = sa.get("path_color_hexes", [''] * num)
         self._path_mats        = sa.get("path_materials",   [''] * num)
+        self._stash_labels     = sa.get("path_stash_labels", [''] * num)
         self._path_color_types = [sa.get('color_type_%d' % i, 'single') for i in range(num)]
         self._path_hex2s       = [sa.get('color_hex_2_%d' % i, '')      for i in range(num)]
         self._path_hex3s       = [sa.get('color_hex_3_%d' % i, '')      for i in range(num)]
@@ -773,6 +798,7 @@ class Panel(ScreenPanel):
         new_states = sa.get("path_states",        self._path_states)
         new_hexes  = sa.get("path_color_hexes",   self._path_hexes)
         new_mats   = sa.get("path_materials",     self._path_mats)
+        new_stash  = sa.get("path_stash_labels",  self._stash_labels)
         num        = len(new_states)
         new_ctypes = [sa.get('color_type_%d' % i, self._path_color_types[i]
                              if i < len(self._path_color_types) else 'single')
@@ -795,6 +821,7 @@ class Panel(ScreenPanel):
         changed = (new_states != self._path_states or
                    new_hexes  != self._path_hexes  or
                    new_mats   != self._path_mats   or
+                   new_stash  != self._stash_labels or
                    new_ctypes != self._path_color_types or
                    new_hex2s  != self._path_hex2s  or
                    new_hex3s  != self._path_hex3s  or
@@ -805,6 +832,7 @@ class Panel(ScreenPanel):
             self._path_states      = new_states
             self._path_hexes       = new_hexes
             self._path_mats        = new_mats
+            self._stash_labels     = new_stash
             self._path_color_types = new_ctypes
             self._path_hex2s       = new_hex2s
             self._path_hex3s       = new_hex3s

@@ -18,7 +18,7 @@ Loading, unloading and what is in each path.
 | `SA_PARK TOOL=N` | Park filament at drive encoder (phases 0-2 only). |
 | `SA_STATUS` | Print status for all paths including encoders and sensors |
 | `SA_SET_MATERIAL TOOL=N MATERIAL=PLA BRAND=x LINE=x COLOR_NAME=x COLOR_HEX=#rrggbb LOAD_TEMP=200 PURGE_SPEED=5 PURGE_LENGTH=30` | Store filament profile for a path. |
-| `SA_RESTORE_PROFILE TOOL=N` | Put back the filament profile a wipe removed. |
+| `SA_RESTORE_PROFILE TOOL=N [CLOSE=1 also closes the dialog it was pressed in]` | Put back the filament profile a wipe removed, after a run-out or a roll taken out, when the same spool or an identical roll goes back in. Never automatic: inserting filament into a path whose profile was wiped asks with a RESTORE button instead. |
 
 ## During a print
 
