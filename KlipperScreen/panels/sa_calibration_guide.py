@@ -45,6 +45,10 @@ class Panel(ScreenPanel):
 
         self._num_paths   = 6
         self._last_sa     = {}
+        # The command a press has sent and the printer has not yet answered.
+        # Kept here, not on the button: every status update rebuilds the page.
+        self._pending       = None
+        self._pending_timer = None
         self._step        = 0
         # The page count is the printer's answer (len(guide_pages)), never a
         # constant here.
@@ -209,8 +213,8 @@ class Panel(ScreenPanel):
             row = Gtk.Grid(column_spacing=8)
             row.set_column_homogeneous(True)
             for i, b in enumerate(buttons):
-                btn = _sbs.make(b.get("label", "").upper(), "sa-btn")
-                btn.connect("clicked", self._send, b.get("gcode", ""))
+                btn = self._action_btn(b.get("label", "").upper(),
+                                       b.get("gcode", ""))
                 row.attach(btn, i, 0, 1, 1)
             box.pack_start(row, False, False, 0)
 
@@ -228,8 +232,7 @@ class Panel(ScreenPanel):
                     % (fg, t, cell.get("value") or "\u2715"))
                 lbl.set_size_request(-1, int(self._gtk.font_size * 1.9))
                 g.attach(lbl, t % 3, t // 3 * 2, 1, 1)
-                btn = _sbs.make("T%d" % t, "sa-btn")
-                btn.connect("clicked", self._send, cell.get("gcode", ""))
+                btn = self._action_btn("T%d" % t, cell.get("gcode", ""))
                 g.attach(btn, t % 3, t // 3 * 2 + 1, 1, 1)
             box.pack_start(g, False, False, 0)
 
@@ -283,8 +286,67 @@ class Panel(ScreenPanel):
         lbl.set_markup('<span foreground="%s">%s</span>' % (fg, text))
         return lbl
 
+    # A press shows before anything moves. The pressed button reads
+    # STARTING... in the accent style and the page's other actions go
+    # inactive, until the printer answers the command: Moonraker replies once
+    # it returns, which for a calibration is once its first phase has run and
+    # its dialog is up. _PENDING_MAX bounds a reply that never comes.
+    _PENDING_MAX   = 20      # seconds
+    _PENDING_DELAY = 250     # ms between drawing the press and sending it
+
+    def _action_btn(self, label, gcode):
+        """A page action, drawn pressed while its command is pending."""
+        if self._pending is not None and gcode == self._pending:
+            btn = _sbs.make("STARTING…", "sa-btn-nav")
+        else:
+            btn = _sbs.make(label, "sa-btn")
+            btn.set_sensitive(self._pending is None)
+        btn.connect("clicked", self._send, gcode)
+        return btn
+
     def _send(self, widget, gcode):
-        _sasub.klippy_api(self._screen).gcode_script(gcode)
+        # One at a time: a second press while the first is pending would
+        # queue a second command behind it.
+        if not gcode or self._pending is not None:
+            return
+        self._pending = gcode
+        self._refresh_current_step()
+        self._pending_timer = GLib.timeout_add_seconds(
+            self._PENDING_MAX, self._pending_expired, gcode)
+        GLib.timeout_add(self._PENDING_DELAY, self._fire, gcode)
+
+    def _fire(self, gcode):
+        try:
+            sent = _sasub.klippy_api(self._screen).gcode_script(
+                gcode, self._answered, gcode)
+        except Exception:
+            logger.exception("guide: could not send %s", gcode)
+            sent = False
+        if sent is False:
+            self._end_pending(gcode)
+        return False
+
+    def _pending_expired(self, gcode):
+        # This source is ending by returning False; do not remove it again.
+        self._pending_timer = None
+        return self._end_pending(gcode)
+
+    def _answered(self, response, method, params, gcode):
+        self._end_pending(gcode)
+        return False
+
+    def _end_pending(self, gcode):
+        if self._pending != gcode:
+            return False
+        self._pending = None
+        if self._pending_timer is not None:
+            try:
+                GLib.source_remove(self._pending_timer)
+            except Exception:
+                pass
+            self._pending_timer = None
+        self._refresh_current_step()
+        return False
 
     def _gcode(self, gcode):
         """Send a command outside a signal handler.
