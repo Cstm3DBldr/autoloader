@@ -1686,15 +1686,19 @@ class SASequences:
         sequence are not runout evidence.
         """
         self._close_prompt()
-        return self._run_op(gcmd, path, self._do_unload_inner)
+        try:
+            return self._run_op(gcmd, path, self._do_unload_inner)
+        finally:
+            # Nothing left to watch: the nozzle goes back to the animator,
+            # which shows it as hot until it has cooled.
+            self.owner._worklight_path = None
 
     def _close_prompt(self):
         """A load or unload answers the what-next dialog of the one before.
 
         Left open, it stays up for the whole operation naming the wrong
-        path, the next dialog is not a change so a UI that opens on one
-        never shows it, and the LED animator leaves the nozzle alone while
-        any dialog is open, so the work light goes dark at the tool change.
+        path, and the next dialog is not a change, so a UI that opens on one
+        never shows it.
         """
         if self.owner._cal_state in self.owner.PROMPT_STATES:
             self.owner.clear_cal_state()

@@ -2125,12 +2125,14 @@ class Autoloader:
             return
         if path in self._stash_announced:
             return
-        # A dialog replaces whatever prompt is up: a calibration's question,
-        # a load's PURGE MORE, or the pause dialog that says why a print
-        # stopped. Left unmarked, so it is asked on the first monitor pass
-        # with the machine free; the monitor calls this every pass while the
-        # path has filament.
-        if (self._cal_state is not None
+        # A dialog replaces whatever dialog is up: a calibration's question,
+        # or the one that says why a print paused. Left unmarked, so it is
+        # asked on the first monitor pass with the machine free; the monitor
+        # calls this every pass while the path has filament. Asked over a
+        # load's or an unload's what-next menu, which is not a dialog:
+        # changing a roll ends an unload on that menu, with the spool going
+        # back in under it.
+        if (self.cal_owns_machine()
                 or self._print_state() in ('printing', 'paused')):
             return
         # Nor while an auto-park is queued or running, which it is right

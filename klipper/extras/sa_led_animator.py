@@ -212,7 +212,10 @@ class SaLedAnimator:
 
         # Pause while a print runs or an autoloader operation is in flight,
         # so the animation does not overwrite the operation's own LED changes.
-        paused = (idle_state == 'printing') or bool(cal_state)
+        # A what-next menu waiting for an answer is not one: nothing moves,
+        # and the nozzle beside it may still be hot.
+        calibrating = sa.cal_owns_machine()
+        paused = (idle_state == 'printing') or calibrating
 
         # 2. Compute the ideal brightness for this tick from a sine
         #    wave (smooth 0 -> 1 -> 0 -> ... over breathing_period).
@@ -265,8 +268,7 @@ class SaLedAnimator:
         # 'Printing' during any gcode, even a console SET_LED, which would
         # flip ownership of the nozzle back and forth.
         actively_printing = self._is_actively_printing(eventtime)
-        animator_owns_nozzle = (not actively_printing
-                                and not bool(cal_state))
+        animator_owns_nozzle = not actively_printing and not calibrating
         # The work light (sa_sequences._worklight): the nozzle of the tool a
         # load or unload is working on is painted white every tick while the
         # operation holds the gcode lock, so a macro that touches it mid-load
