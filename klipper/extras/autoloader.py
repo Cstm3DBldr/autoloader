@@ -1060,7 +1060,7 @@ class Autoloader:
         # Profiles a wipe removed, kept so the removal is recoverable.
         self._stashed_profiles = {}
         self._stash_announced  = set()
-        self._stale_prompt_cleared = False
+        self._stash_ask_after  = 0.
         # [path, count]: SA_PICK_MATERIAL asks every UI to open that path's
         # material list. The count changes on each request, so a UI acts on
         # the change and not on the value.
@@ -1144,6 +1144,7 @@ class Autoloader:
         # Moonraker has reattached, and an immediate prompt_end reaches nobody.
         self.reactor.register_callback(
             self._clear_stale_prompt, self.reactor.monotonic() + 3.0)
+        self._stash_ask_after = self.reactor.monotonic() + self.STARTUP_ASK
 
         self.reactor.register_callback(self._init_hardware)
 
@@ -1153,7 +1154,6 @@ class Autoloader:
             logging.info("Autoloader: cleared any stale calibration dialog")
         except Exception:
             logging.exception("Autoloader: could not clear a stale UI prompt")
-        self._stale_prompt_cleared = True
 
     def _init_hardware(self, eventtime):
         self.motion.on_ready()
@@ -2116,6 +2116,11 @@ class Autoloader:
             "The unload works from the sensors and parks it at the gate."
             % (path, path, where))
 
+    # Seconds after Klipper is ready before a dialog is worth showing.
+    # _clear_stale_prompt closes whatever is up at 3s, and the touchscreen
+    # reconnects after that: 11s was measured.
+    STARTUP_ASK = 20.0
+
     def _announce_stash(self, path):
         """Tell the operator a wiped profile is still recoverable.
 
@@ -2142,9 +2147,8 @@ class Autoloader:
         # so a press sat for 16s on the Voron before anything happened.
         if self._park_active or self._park_queue:
             return
-        # Nor just after a start, before _clear_stale_prompt has run: it
-        # would close this one.
-        if not self._stale_prompt_cleared:
+        # Nor just after a start: see STARTUP_ASK.
+        if self.reactor.monotonic() < self._stash_ask_after:
             return
         self._stash_announced.add(path)
         label = self._profile_label(prof)
