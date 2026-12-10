@@ -299,6 +299,13 @@ class Panel(ScreenPanel):
             logger.warning("sa_post_load: _close fallback to sa_main: %s", e)
             s.show_panel('sa_main', 'Autoloader Status')
 
+    def _close_if_open(self):
+        # Two updates can both carry the cleared state before either close
+        # has run; a second close would back out of the panel behind this one.
+        if self._active:
+            self._close()
+        return False
+
     def _do_more(self, widget=None):
         self._respond("more")
         # Stay on the panel; another purge may be wanted.
@@ -363,4 +370,4 @@ class Panel(ScreenPanel):
 
             # Close if the backend cleared the state while visible.
             if cal == '' and self._active:
-                GLib.idle_add(self._close)
+                GLib.idle_add(self._close_if_open)

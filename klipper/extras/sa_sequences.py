@@ -1676,6 +1676,7 @@ class SASequences:
         material_select_timeout, which would let the monitor wipe the
         very profile the load is using.
         """
+        self._close_prompt()
         return self._run_op(gcmd, path, self._do_load_inner)
 
     def do_unload(self, gcmd, path):
@@ -1684,7 +1685,19 @@ class SASequences:
         Same reasoning as do_load: transient sensor readings during the
         sequence are not runout evidence.
         """
+        self._close_prompt()
         return self._run_op(gcmd, path, self._do_unload_inner)
+
+    def _close_prompt(self):
+        """A load or unload answers the what-next dialog of the one before.
+
+        Left open, it stays up for the whole operation naming the wrong
+        path, the next dialog is not a change so a UI that opens on one
+        never shows it, and the LED animator leaves the nozzle alone while
+        any dialog is open, so the work light goes dark at the tool change.
+        """
+        if self.owner._cal_state in self.owner.PROMPT_STATES:
+            self.owner.clear_cal_state()
 
     # Seconds between the recovery unload and the retry. The unload itself
     # takes ~30-45s, which is most of the rest; this is the margin.

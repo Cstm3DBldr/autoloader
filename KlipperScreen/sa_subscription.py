@@ -70,6 +70,7 @@ def query_objects(screen, objects, callback):
 # first, then the autoloader transitions are checked whatever is on screen.
 
 _watcher_installed = False
+_screen = None              # KlipperScreen's screen, once the watcher is in
 _last_guide_open = False
 _last_material_pick = None  # count from material_pick, see autoloader.py
 _subscribed = False
@@ -94,10 +95,11 @@ def install_global_popup_watcher(screen):
 
     Idempotent: patches once per run.
     """
-    global _watcher_installed
+    global _watcher_installed, _screen
     if _watcher_installed:
         return
     _watcher_installed = True
+    _screen = screen
     install_subscription_merge()
     # Logged so the log answers "was anything watching?"; a missing watcher
     # looks exactly like a broken feature.
@@ -146,12 +148,41 @@ def install_subscription_merge():
         global _subscribed_objects
         incoming = (updates or {}).get("objects") or {}
         _subscribed_objects = merge_objects(_subscribed_objects, incoming)
-        return original(self, {"objects": dict(_subscribed_objects)})
+        updates = {"objects": dict(_subscribed_objects)}
+        ws = getattr(self, "_ws", None)
+        if ws is None:
+            return original(self, updates)
+        # original() with one difference: it does not ask for the answer.
+        return ws.send_method("printer.objects.subscribe", updates,
+                              _subscribe_answered)
 
     MoonrakerApi.object_subscription = wrapped
     _additive = True
     logging.info("sa_subscription: subscriptions are additive")
     return True
+
+
+def _subscribe_answered(response, method=None, params=None, *extra):
+    """Treat a subscribe's answer as the status update it is.
+
+    A field that changes while a connection re-subscribes reaches it in the
+    answer and nowhere else: Moonraker pushes the difference to every OTHER
+    subscriber. KlipperScreen drops the answer, and every panel re-subscribes
+    when it opens, so a button that both changes the printer's state and
+    changes panel lost the change about half the time. The what-next menu
+    then never opened again: the watcher still held the old cal_state, so
+    the next one was no change.
+    """
+    status = ((response or {}).get("result") or {}).get("status")
+    screen = _screen
+    if (screen is not None and isinstance(status, dict) and status
+            and getattr(screen, "printer", None)):
+        try:
+            screen.printer.process_update(status)
+            screen.process_update("notify_status_update", status)
+        except Exception:
+            logging.exception("sa_subscription: subscribe answer failed")
+    return False   # an idle_add callback: True would run it again
 
 
 def _poll_once(screen):
