@@ -1632,7 +1632,11 @@ class Autoloader:
 
     def th_color_changed(self, path):
         """True when the filament now on this path is a different color from
-        the one the last profile recorded.
+        the one last purged through its nozzle.
+
+        Until a load has recorded that, the stashed profile stands in. Not
+        after: the stash moves only when a profile is wiped, so every reload
+        of one roll kept counting as the color change the first one was.
 
         Unknown counts as unchanged. A fresh machine has no stash and a proper
         unload empties the nozzle anyway, so treating "do not know" as a color
@@ -1640,16 +1644,25 @@ class Autoloader:
         """
         try:
             svars = self.printer.lookup_object('save_variables').allVariables
-            prev = svars.get('sa_lastprofile_%d' % path, None)
-            if not isinstance(prev, dict):
-                return False
-            was = str(prev.get('color_hex', '') or '').strip().lower()
+            was = svars.get('sa_nozzle_color_%d' % path, None)
+            if was is None:
+                prev = svars.get('sa_lastprofile_%d' % path, None)
+                if not isinstance(prev, dict):
+                    return False
+                was = prev.get('color_hex', '')
+            was = str(was or '').strip().lower()
             now = str(self.path_color_hexes[path] or '').strip().lower()
             if not was or not now:
                 return False
             return was != now
         except Exception:
             return False
+
+    def note_nozzle_color(self, path):
+        """Record the color a load has just purged through *path*'s nozzle."""
+        self._persist_variables({
+            'sa_nozzle_color_%d' % path:
+                str(self.path_color_hexes[path] or '').strip().lower()})
 
     def purge_for_load(self, path):
         """How much to purge after the nozzle is full. Returns (mm, why).

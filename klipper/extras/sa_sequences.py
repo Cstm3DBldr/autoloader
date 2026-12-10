@@ -1317,8 +1317,11 @@ class SASequences:
             % (fill, purge, f, why,
                "" if owner.th_measured(path) else "  (config default)"))
         owner.gcode.run_script_from_command("M83")
-        return self._extrude_verified(gcmd, path, (fill, purge), f,
-                                      "Fill + purge")
+        if not self._extrude_verified(gcmd, path, (fill, purge), f,
+                                      "Fill + purge"):
+            return False
+        owner.note_nozzle_color(path)
+        return True
 
     # The fill is extruded in pieces this long and each one checked, so a
     # filament that has stopped is caught after two of them instead of after
