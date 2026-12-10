@@ -1060,6 +1060,7 @@ class Autoloader:
         # Profiles a wipe removed, kept so the removal is recoverable.
         self._stashed_profiles = {}
         self._stash_announced  = set()
+        self._stale_prompt_cleared = False
         # [path, count]: SA_PICK_MATERIAL asks every UI to open that path's
         # material list. The count changes on each request, so a UI acts on
         # the change and not on the value.
@@ -1152,6 +1153,7 @@ class Autoloader:
             logging.info("Autoloader: cleared any stale calibration dialog")
         except Exception:
             logging.exception("Autoloader: could not clear a stale UI prompt")
+        self._stale_prompt_cleared = True
 
     def _init_hardware(self, eventtime):
         self.motion.on_ready()
@@ -2139,6 +2141,10 @@ class Autoloader:
         # after an insert: the buttons run gcode, which waits for the park,
         # so a press sat for 16s on the Voron before anything happened.
         if self._park_active or self._park_queue:
+            return
+        # Nor just after a start, before _clear_stale_prompt has run: it
+        # would close this one.
+        if not self._stale_prompt_cleared:
             return
         self._stash_announced.add(path)
         label = self._profile_label(prof)

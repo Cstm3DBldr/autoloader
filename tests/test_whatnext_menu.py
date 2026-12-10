@@ -25,13 +25,14 @@ def check(what, got, want):
 
 
 # ── The RESTORE dialog ──────────────────────────────────────────────────────
-def asked(cal_state, print_state="standby", parking=False):
+def asked(cal_state, print_state="standby", parking=False, started=True):
     """True if a spool put back on a wiped path is asked about."""
     a = object.__new__(autoloader.Autoloader)
     shown = []
     a._cal_state = cal_state
     a._stashed_profiles = {1: {"material": "PLA", "color_name": "Peanut"}}
     a._stash_announced = set()
+    a._stale_prompt_cleared = started
     a._park_active = parking
     a._park_queue = []
     a._has_material_profile = lambda path: False
@@ -50,6 +51,7 @@ check("not asked over a calibration", asked("enc_speed_run"), 0)
 check("not asked in a print", asked(None, "printing"), 0)
 check("not asked in a pause", asked("unload_done", "paused"), 0)
 check("not asked during a park", asked("unload_done", parking=True), 0)
+check("not asked until the startup cleanup", asked(None, started=False), 0)
 
 
 # ── The nozzle light ────────────────────────────────────────────────────────
