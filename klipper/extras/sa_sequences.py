@@ -1102,6 +1102,15 @@ class SASequences:
             gcmd.respond_info(
                 "SA: Blast complete (enc=%.1fmm). Approaching extruder sensor..."
                 % enc.get_distance())
+        # Ran to the cap short of the sensor, with the encoder well behind the
+        # drive: the gear slipped, and the filament is short by the difference.
+        slipped = False
+        if res and not res[0] and not owner._extruder_sensor_active(path):
+            seen = enc.get_distance() - start_enc
+            slipped = seen < res[1] * 0.9
+            if slipped and self._finish_slipped_blast(
+                    gcmd, path, res[1], seen, cap - seen):
+                res = (True, res[1])
         # The polled blast is one blind move measured from the park, so a
         # filament that was further in than its park said reaches the extruder
         # gears early and the drive slips on it for the rest -- nothing can
@@ -1143,15 +1152,74 @@ class SASequences:
 
         if has_sensor and not triggered:
             motion.servo_disengage()
-            gcmd.respond_info(
-                "SA: ERROR — extruder sensor path %d not triggered. "
-                "Re-run SA_CALIBRATE_BOWDEN TOOL=%d." % (path, path))
+            if slipped:
+                gcmd.respond_info(
+                    "SA: ERROR — path %d's filament did not reach the "
+                    "extruder. Check that its roll turns freely, its tube is "
+                    "clear and the drive gear is clean. SA_UNLOAD TOOL=%d "
+                    "brings it back to the gate." % (path, path))
+            else:
+                gcmd.respond_info(
+                    "SA: ERROR — extruder sensor path %d not triggered. "
+                    "Re-run SA_CALIBRATE_BOWDEN TOOL=%d." % (path, path))
             return False
 
         gcmd.respond_info(
             "SA: Filament at extruder (enc=%.1fmm). Releasing drive gear."
             % enc.get_distance())
         return True
+
+    # One slow step of _finish_slipped_blast. Short, so a filament that has
+    # really stopped is ground by one step and not by the whole distance left.
+    SLIP_STEP = 50.0
+
+    def _finish_slipped_blast(self, gcmd, path, fed, seen, left):
+        """Feed on to the extruder sensor at feed_speed after a fast blast
+        slipped. True when it got there.
+
+        A roll that snags for a moment makes the drive gear slip, and the
+        blast then runs out short of the sensor with nothing wrong at the
+        head: on the Voron a 1630mm blast moved 1287mm, and the rest went in
+        at the first slow push. Gives up when the encoder stops seeing motion.
+        """
+        owner = self.owner
+        motion = owner.motion
+        enc = owner._encoder(path)
+        gcmd.respond_info(
+            "SA: The drive slipped on path %d — it ran %.0fmm and the "
+            "filament moved %.0fmm. Feeding on at %.0fmm/s..."
+            % (path, fed, seen, owner.feed_speed))
+        pushed = 0.0
+        while pushed < left:
+            was = enc.get_distance()
+            try:
+                res = motion.drive_to_sensor(path, self.SLIP_STEP,
+                                             owner.feed_speed)
+            except Exception as e:
+                # As in the blast itself: an exception escaping a gcode
+                # handler shuts Klipper down.
+                if owner.printer.is_shutdown():
+                    raise
+                logging.exception(
+                    "Autoloader: feeding on after a slip failed, path %d", path)
+                gcmd.respond_info(
+                    "SA: WARNING — could not feed on to the sensor (%s)." % e)
+                return False
+            if not res:
+                return False
+            pushed += res[1]
+            if res[0] or owner._extruder_sensor_active(path):
+                gcmd.respond_info(
+                    "SA: NOTE — path %d reached the extruder %.0fmm later, "
+                    "at the slow speed. If the drive keeps slipping on this "
+                    "path, check that its roll turns freely and the drive "
+                    "gear is clean." % (path, pushed))
+                return True
+            if enc.get_distance() - was < self.SLIP_STEP * 0.5:
+                gcmd.respond_info(
+                    "SA: Path %d's filament has stopped moving." % path)
+                return False
+        return False
 
     def _allow_cold_extrude(self, path, floor=0.0):
         """Temporarily lower this extruder's min_extrude_temp.
