@@ -3511,14 +3511,43 @@ class SASequences:
             owner._cal_data  = {'path': path, 'is_printing': is_printing}
             self._prompt_unload_park(gcmd, path)
 
+    def _unload_parked(self, gcmd, path):
+        """An unload of a path already parked: check the park, pull nothing.
+
+        The tip is encoder_to_gear_distance less park_offset past the drive
+        gear, 15mm as shipped, so any retract takes it off the gear, and
+        nothing can feed it back. The load after it found no grip. Parking
+        again feeds forward first, so the tip stays in reach, and if 'partial'
+        was wrong it still ends at the gate.
+        """
+        owner = self.owner
+        gcmd.respond_info(
+            "SA: Path %d is already unloaded — checking that its filament is "
+            "parked at the gate." % path)
+        if self._park_filament_inner(gcmd, path):
+            owner.show_dialog(
+                "T%d is already unloaded" % path,
+                ["T%d's filament is parked at the gate, ready to load." % path],
+                "T%d's filament is parked at the gate. To take it out, pull "
+                "it from the roll end." % path)
+        else:
+            owner.show_dialog(
+                "T%d: filament not gripped" % path,
+                ["T%d's filament is not in the drive gear, so it is not "
+                 "parked." % path],
+                "Pull T%d's filament out, then push it back in until it "
+                "stops. It parks itself." % path)
+
     def _do_unload_inner(self, gcmd, path):
         """Full filament unload sequence for *path*.
 
         Sensor state determines what's done:
           toolhead active       → form tip, pull past extruder sensor, blast back, park
           entry + extruder only → wiggle verify, pull clear, blast back, park
-          entry only            → stepped retract, then park (from 'unknown',
-                                  find the tip at the extruder sensor first)
+          entry only            → already parked: check the park, pull nothing.
+                                  Otherwise a stepped retract, then park (from
+                                  'unknown', find the tip at the extruder
+                                  sensor first)
           empty                 → nothing to do
         """
         owner  = self.owner
@@ -3544,6 +3573,11 @@ class SASequences:
         if not has_entry and not has_extruder and not has_toolhead:
             gcmd.respond_info("SA: Path %d appears empty — nothing to unload." % path)
             owner.path_states[path] = 'empty'
+            return
+
+        if (owner.path_states[path] == 'partial' and has_entry
+                and not has_extruder and not has_toolhead):
+            self._unload_parked(gcmd, path)
             return
 
         # ── Pre-flight ────────────────────────────────────────────────────────
@@ -3793,24 +3827,21 @@ class SASequences:
                     if no_motion >= 3:
                         total = abs(enc.get_distance())
                         # EXACTLY zero is a different fault from "stopped".
-                        # A park leaves the tip UPSTREAM of the encoder, so a
-                        # retract from there never reads anything: not a jam,
-                        # but a path already as unloaded as this can make it.
-                        # A genuine jam has filament ON the encoder and then
-                        # stopping, so it always leaves a non-zero reading.
+                        # A jam has filament ON the encoder and then stopping,
+                        # so it always leaves a reading. Nothing at all means
+                        # the tip is upstream of the encoder, or the drive has
+                        # no grip. Either way this retract has now pulled it
+                        # off the gear, so 'partial' would be a guess a load
+                        # acts on: the park says which.
                         if total <= 0.0:
                             gcmd.respond_info(
                                 "SA: Path %d — the encoder never saw filament "
-                                "at all in %.0fmm. The tip is already upstream "
-                                "of the encoder, which is exactly where a park "
-                                "leaves it, so there is nothing here to pull. "
-                                "If this path was parked it is already "
-                                "unloaded; if it was not, the drive has no "
-                                "grip. Either way, pull from the roll end to "
-                                "remove it." % (path, retracted))
+                                "at all in %.0fmm, so there is nothing in the "
+                                "tube to pull. Trying to park it."
+                                % (path, retracted))
                             motion.servo_disengage()
-                            owner.path_states[path] = 'partial'
-                            motion.save_position()
+                            owner.path_states[path] = 'unknown'
+                            self._park_filament_inner(gcmd, path)
                             return
                         gcmd.respond_info(
                             "SA: ERROR — encoder stopped after %.1fmm on path %d "
