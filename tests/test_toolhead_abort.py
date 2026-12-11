@@ -6,6 +6,7 @@
 #
 #     python3 tests/test_toolhead_abort.py
 import os
+import re
 import sys
 import types
 
@@ -24,7 +25,8 @@ def check(what, got, want):
 def run(steps, extruder_at=2, toolhead_at=None):
     """Run the cold half on T0. *steps* is how many 2mm feeds move before the
     filament jams. Returns (state, calls, dialog)."""
-    st = types.SimpleNamespace(feeds=0, enc=0.0, calls=[], dialog=None)
+    st = types.SimpleNamespace(feeds=0, enc=0.0, calls=[], dialog=None,
+                               gcode=[])
     owner = types.SimpleNamespace(
         _cal_state=None, _cal_data={}, STATE_UNKNOWN="unknown",
         num_paths=1, path_states=["partial"], feed_speed=50., sensor_delay=0,
@@ -34,9 +36,16 @@ def run(steps, extruder_at=2, toolhead_at=None):
         _toolhead_sensor_active=lambda p: False,
         reactor=types.SimpleNamespace(monotonic=lambda: 0.,
                                       pause=lambda t: None),
-        gcode=types.SimpleNamespace(run_script_from_command=lambda g: None))
+        _drv_name=lambda: "drv",
+        gcode=types.SimpleNamespace(run_script_from_command=lambda g: gcode(g)))
     # At the extruder once fed there, and off it while backing to its edge.
     owner._extruder_sensor_active = lambda p: st.enc > 0
+
+    def gcode(g):
+        st.gcode.append(g)
+        m = re.search(r"STEPPER=drv .*MOVE=([-\d.]+)", g)
+        if m:
+            drive(float(m.group(1)))
 
     def drive(mm, speed=None):
         if mm < 0:
@@ -46,6 +55,8 @@ def run(steps, extruder_at=2, toolhead_at=None):
             st.enc += mm
     owner.motion = types.SimpleNamespace(
         drive_move=drive, servo_engage=lambda: None,
+        _cancel_timeout=lambda n: None, _arm_timeout=lambda n: None,
+        note_drive_speed=lambda *a: None, _drv_sign=lambda: 1.,
         servo_disengage=lambda: st.calls.append("release"))
     owner._encoder = lambda p: types.SimpleNamespace(
         get_distance=lambda: st.enc, set_direction=lambda forward: None,
@@ -80,6 +91,7 @@ def run(steps, extruder_at=2, toolhead_at=None):
         get_int=lambda *a, **k: 0, respond_info=lambda m: None,
         error=RuntimeError)
     cal.calibrate_toolhead(gcmd)
+    run.gcode = st.gcode
     return owner._cal_state, st.calls, st.dialog
 
 
@@ -87,9 +99,15 @@ state, calls, dialog = run(steps=10)
 check("jam: state cleared", state, None)
 # The floor goes back before the unload, which sets its own.
 check("jam: unloaded to the gate", calls, ["floor", "unload quietly"])
-check("jam: says what to do", dialog,
-      "T0's filament stopped in the toolhead. Pull it out, snip the end "
-      "clean, push it back in. Then press T0 again.")
+check("jam: says what to do", dialog.startswith("T0's filament stopped in "
+                                                "the toolhead."), True)
+# The gears take a tip pushed while they turn, so nothing may wait between the
+# drive's move and the extruder's.
+feeds = [i for i, g in enumerate(run.gcode) if "MOVE=" in g]
+check("it fed", len(feeds) >= 10, True)
+check("drive and extruder start together",
+      [i for i in feeds if "SYNC=0" not in run.gcode[i]
+       or not run.gcode[i + 1].startswith("G1 E2.000")], [])
 
 state, calls, dialog = run(steps=-1)
 check("no grip: state cleared", state, None)

@@ -3871,6 +3871,10 @@ class SACalibration:
     # millimeters, and it doubles as a repeatability check.
 
     _THG_STEP       = 2.0    # mm per increment while hunting an edge
+    # mm/s of a _thg_feed. Slow, so both motors take about the same time over
+    # a step: at feed_speed a 2mm step is all ramp, and the drive's is far
+    # gentler than the extruder's.
+    _THG_SPEED      = 10.0
     _THG_SYNC_MAX   = 200.0  # cap: extruder sensor -> toolhead sensor
     _THG_GRIP_MAX   = 200.0  # cap: retract hunting the gear nip
     _THG_CLEAR_MAX  = 200.0  # cap: drive retract to the extruder sensor edge
@@ -3965,9 +3969,9 @@ class SACalibration:
                  "push it back in and let it park. Then press T%(t)d again.")
     _THG_SHORT = ("T%(t)d's filament did not reach the extruder. Check that "
                   "its roll turns freely. Then press T%(t)d again.")
-    _THG_STUCK = ("T%(t)d's filament stopped in the toolhead. Pull it out, "
-                  "snip the end clean, push it back in. Then press T%(t)d "
-                  "again.")
+    _THG_STUCK = ("T%(t)d's filament stopped in the toolhead. Check that its "
+                  "extruder is latched, and snip the end clean. Then press "
+                  "T%(t)d again.")
     _THG_EXT = ("T%(t)d's extruder sensor did not read as expected. Test it "
                 "on page 10.")
     _THG_TH = ("T%(t)d's toolhead sensor never saw the filament. Test it on "
@@ -4001,6 +4005,31 @@ class SACalibration:
         owner.show_dialog("T%d was not measured" % path,
                           ["Nothing was saved."],
                           self._thg_why % {'t': path})
+
+    def _thg_feed(self):
+        """One _THG_STEP toward the nozzle, drive and extruder at once.
+
+        At once matters most at the gears: they take a tip that is pushed
+        while they turn. One after the other, the drive pushed it at gears
+        standing still. On the Voron that stopped T0 at its gears three times
+        running, and ground the filament.
+
+        SYNC=0 starts the drive without waiting for the extruder, and the
+        G1 E behind it runs alongside, as in a load.
+        """
+        owner  = self.owner
+        motion = owner.motion
+        dn     = owner._drv_name()
+        motion._cancel_timeout(dn)
+        motion.note_drive_speed(self._THG_SPEED, self._THG_STEP)
+        run = owner.gcode.run_script_from_command
+        run("MANUAL_STEPPER STEPPER=%s ENABLE=1" % dn)
+        run("MANUAL_STEPPER STEPPER=%s SET_POSITION=0 MOVE=%.3f SPEED=%.1f "
+            "SYNC=0" % (dn, motion._drv_sign() * self._THG_STEP,
+                        self._THG_SPEED))
+        run("G1 E%.3f F%d" % (self._THG_STEP, int(self._THG_SPEED * 60.0)))
+        run("M400")
+        motion._arm_timeout(dn)
 
     # ── c: the span between the two toolhead sensors ─────────────────────
     def _thg_measure_c(self, gcmd, path):
@@ -4063,11 +4092,7 @@ class SACalibration:
             if owner._toolhead_sensor_active(path):
                 break
             prev = moved
-            motion.drive_move(self._THG_STEP, speed=owner.feed_speed)
-            owner.gcode.run_script_from_command(
-                "G1 E%.3f F%d"
-                % (self._THG_STEP, int(owner.feed_speed * 60.0)))
-            owner.gcode.run_script_from_command("M400")
+            self._thg_feed()
             owner.reactor.pause(
                 owner.reactor.monotonic() + owner.sensor_delay)
             moved = abs(enc.get_distance())
@@ -4217,11 +4242,7 @@ class SACalibration:
                 if owner._toolhead_sensor_active(path):
                     break
                 prev = moved
-                motion.drive_move(self._THG_STEP, speed=owner.feed_speed)
-                owner.gcode.run_script_from_command(
-                    "G1 E%.3f F%d"
-                    % (self._THG_STEP, int(owner.feed_speed * 60.0)))
-                owner.gcode.run_script_from_command("M400")
+                self._thg_feed()
                 owner.reactor.pause(
                     owner.reactor.monotonic() + owner.sensor_delay)
                 moved = abs(enc.get_distance())
