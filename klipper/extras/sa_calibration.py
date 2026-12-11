@@ -3934,14 +3934,10 @@ class SACalibration:
             cold = seq._allow_cold_extrude(path)
             owner.gcode.run_script_from_command("M83")
 
+            a = None
             c = self._thg_measure_c(gcmd, path)
-            if c is None:
-                self._clear()
-                return
-            a = self._thg_measure_a(gcmd, path, c)
-            if a is None:
-                self._clear()
-                return
+            if c is not None:
+                a = self._thg_measure_a(gcmd, path, c)
         except Exception:
             # Never leave the state set on the way out, or every later
             # calibration answers "busy" until Klipper restarts.
@@ -3949,6 +3945,10 @@ class SACalibration:
             raise
         finally:
             seq._restore_extrude_floor(cold)
+
+        if a is None:
+            self._thg_abort(gcmd, path)
+            return
 
         owner._cal_data['c'] = c
         owner._cal_data['a'] = a
@@ -3958,6 +3958,49 @@ class SACalibration:
 
         # b needs a hot nozzle and an eye on it.
         self._thg_begin_b(gcmd, path, c)
+
+    # What the dialog says when a measurement stops. Each _thg_measure_* that
+    # returns None has set _thg_why to one of these first.
+    _THG_GRIP = ("The drive gear did not grip T%(t)d's filament. Pull it out, "
+                 "push it back in and let it park. Then press T%(t)d again.")
+    _THG_SHORT = ("T%(t)d's filament did not reach the extruder. Check that "
+                  "its roll turns freely. Then press T%(t)d again.")
+    _THG_STUCK = ("T%(t)d's filament stopped in the toolhead. Pull it out, "
+                  "snip the end clean, push it back in. Then press T%(t)d "
+                  "again.")
+    _THG_EXT = ("T%(t)d's extruder sensor did not read as expected. Test it "
+                "on page 10.")
+    _THG_TH = ("T%(t)d's toolhead sensor never saw the filament. Test it on "
+               "page 10.")
+    _THG_NIP = ("Could not find T%(t)d's extruder gears. Press T%(t)d to try "
+                "again.")
+    _thg_why = _THG_STUCK
+
+    def _thg_abort(self, gcmd, path):
+        """End a measurement that stopped: bring the filament back to the
+        gate, then say why on screen.
+
+        The console is not on screen, so a run that stopped looked like one
+        that had not started, and the filament was left in the extruder with
+        the drive gear holding it.
+        """
+        owner = self.owner
+        try:
+            if (owner._extruder_sensor_active(path)
+                    and not owner._toolhead_sensor_active(path)):
+                owner.path_states[path] = owner.STATE_UNKNOWN
+                owner._suppress_unload_prompt = True
+                try:
+                    owner.sequences.do_unload(gcmd, path)
+                finally:
+                    owner._suppress_unload_prompt = False
+            else:
+                owner.motion.servo_disengage()
+        finally:
+            self._clear()
+        owner.show_dialog("T%d was not measured" % path,
+                          ["Nothing was saved."],
+                          self._thg_why % {'t': path})
 
     # ── c: the span between the two toolhead sensors ─────────────────────
     def _thg_measure_c(self, gcmd, path):
@@ -3975,10 +4018,12 @@ class SACalibration:
             motion.servo_engage()
             if not seq._engage_check(gcmd, path):
                 gcmd.respond_info("SA CAL: Could not confirm grip — aborted.")
+                self._thg_why = self._THG_GRIP
                 return None
             if not seq._blast_and_approach(gcmd, path):
                 gcmd.respond_info(
                     "SA CAL: Extruder sensor never triggered — aborted.")
+                self._thg_why = self._THG_SHORT
                 return None
         else:
             motion.servo_engage()
@@ -4002,6 +4047,7 @@ class SACalibration:
                 gcmd.respond_info(
                     "SA CAL: Could not back off to the extruder sensor edge "
                     "in %.0fmm — aborted." % self._THG_CLEAR_MAX)
+                self._thg_why = self._THG_EXT
                 return None
 
         gcmd.respond_info(
@@ -4046,6 +4092,7 @@ class SACalibration:
                         "jam at the toolhead, or that the drive still has grip. "
                         "Nothing saved."
                         % (dead * self._THG_STEP, path))
+                    self._thg_why = self._THG_STUCK
                     return None
             else:
                 dead = 0
@@ -4054,6 +4101,7 @@ class SACalibration:
                 "SA CAL: Toolhead sensor never triggered in %.0fmm, though the "
                 "filament kept moving. Check the sensor, or that the two are "
                 "not crossed (step 10)." % self._THG_SYNC_MAX)
+            self._thg_why = self._THG_TH
             return None
 
         return abs(enc.get_distance())
@@ -4104,6 +4152,7 @@ class SACalibration:
                 "SA CAL: The extruder never lost grip in %.0fmm. Either it is "
                 "gripping something it should not, or the encoder is not "
                 "counting — aborted." % self._THG_GRIP_MAX)
+            self._thg_why = self._THG_NIP
             return None
 
         gcmd.respond_info(
@@ -4118,6 +4167,7 @@ class SACalibration:
                 "SA CAL: Extruder sensor already clear — it cannot be between "
                 "the sensor and the gears, so this reading would be zero. "
                 "Aborted.")
+            self._thg_why = self._THG_EXT
             return None
 
         motion.servo_engage()
@@ -4136,6 +4186,7 @@ class SACalibration:
             gcmd.respond_info(
                 "SA CAL: Extruder sensor never cleared in %.0fmm — aborted."
                 % self._THG_CLEAR_MAX)
+            self._thg_why = self._THG_EXT
             return None
 
         return abs(enc.get_distance())
@@ -4153,6 +4204,7 @@ class SACalibration:
             "first measurement, so the two should agree.")
 
         cold = None
+        self._thg_why = None
         try:
             cold = seq._allow_cold_extrude(path)
             owner.gcode.run_script_from_command("M83")
@@ -4179,18 +4231,21 @@ class SACalibration:
                         gcmd.respond_info(
                             "SA CAL: No encoder motion on the way back to the "
                             "toolhead sensor — aborted, nothing saved.")
-                        self._clear()
-                        return
+                        self._thg_why = self._THG_STUCK
+                        break
                 else:
                     dead = 0
             else:
                 gcmd.respond_info(
                     "SA CAL: Toolhead sensor did not trigger on the way back "
                     "— aborted.")
-                self._clear()
-                return
+                self._thg_why = self._THG_TH
         finally:
             seq._restore_extrude_floor(cold)
+
+        if self._thg_why:
+            self._thg_abort(gcmd, path)
+            return
 
         c2 = abs(enc.get_distance())
         spread = abs(c2 - c)
