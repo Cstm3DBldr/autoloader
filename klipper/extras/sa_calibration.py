@@ -3859,7 +3859,7 @@ class SACalibration:
     #   extruder sensor --[a]-- gear nip --...-- toolhead sensor --[b]-- tip
     #   \________________________[c]________________________/
     #
-    #   c  fine sync feed between the two sensors
+    #   c  a load's own feed past the toolhead sensor, then back to its edge
     #   a  retract until the extruder stops moving filament -- that is the nip
     #   b  extrude until the operator sees filament leave the nozzle
     #
@@ -3871,11 +3871,9 @@ class SACalibration:
     # millimeters, and it doubles as a repeatability check.
 
     _THG_STEP       = 2.0    # mm per increment while hunting an edge
-    # mm/s of a _thg_feed. Slow, so both motors take about the same time over
-    # a step: at feed_speed a 2mm step is all ramp, and the drive's is far
-    # gentler than the extruder's.
-    _THG_SPEED      = 10.0
-    _THG_SYNC_MAX   = 200.0  # cap: extruder sensor -> toolhead sensor
+    _THG_EDGE_STEP  = 1.0    # mm per increment back to the toolhead sensor
+    _THG_EDGE_MAX   = 40.0   # cap: the same
+    _THG_FAR        = 100.0  # fed this far, the toolhead sensor missed it
     _THG_GRIP_MAX   = 200.0  # cap: retract hunting the gear nip
     _THG_CLEAR_MAX  = 200.0  # cap: drive retract to the extruder sensor edge
     _THG_NOZZLE_MAX = 250.0  # cap: total extruded hunting the melt
@@ -4006,30 +4004,48 @@ class SACalibration:
                           ["Nothing was saved."],
                           self._thg_why % {'t': path})
 
-    def _thg_feed(self):
-        """One _THG_STEP toward the nozzle, drive and extruder at once.
+    def _thg_to_toolhead(self, gcmd, path):
+        """Take the tip from the extruder sensor's clear edge to the toolhead
+        sensor's. Returns the mm between them, or None with _thg_why set.
 
-        At once matters most at the gears: they take a tip that is pushed
-        while they turn. One after the other, the drive pushed it at gears
-        standing still. On the Voron that stopped T0 at its gears three times
-        running, and ground the filament.
+        In with a load's own feed, whole steps at feed_speed. Creeping in 2mm
+        at a time jams the tip just past the extruder gears: on the Voron on
+        2026-12-11 one tip jammed that way and then loaded normally, with
+        nothing changed between.
 
-        SYNC=0 starts the drive without waiting for the extruder, and the
-        G1 E behind it runs alongside, as in a load.
+        That overshoots the sensor by up to a step, so the extruder alone then
+        pulls it back to the edge. The drive gear is off by then, which lets
+        the filament straighten in the tube.
         """
-        owner  = self.owner
-        motion = owner.motion
-        dn     = owner._drv_name()
-        motion._cancel_timeout(dn)
-        motion.note_drive_speed(self._THG_SPEED, self._THG_STEP)
-        run = owner.gcode.run_script_from_command
-        run("MANUAL_STEPPER STEPPER=%s ENABLE=1" % dn)
-        run("MANUAL_STEPPER STEPPER=%s SET_POSITION=0 MOVE=%.3f SPEED=%.1f "
-            "SYNC=0" % (dn, motion._drv_sign() * self._THG_STEP,
-                        self._THG_SPEED))
-        run("G1 E%.3f F%d" % (self._THG_STEP, int(self._THG_SPEED * 60.0)))
-        run("M400")
-        motion._arm_timeout(dn)
+        owner = self.owner
+        enc   = owner._encoder(path)
+        if not owner.sequences._sync_feed_to_toolhead_sensor(gcmd, path):
+            far = enc.get_distance() >= self._THG_FAR
+            self._thg_why = self._THG_TH if far else self._THG_STUCK
+            return None
+
+        enc.set_direction(forward=False)
+        owner.reactor.pause(owner.reactor.monotonic() + owner.servo_move_delay)
+        pulled = 0.0
+        while owner._toolhead_sensor_active(path):
+            if pulled >= self._THG_EDGE_MAX:
+                gcmd.respond_info(
+                    "SA CAL: The toolhead sensor still reads filament %.0fmm "
+                    "back from where it first saw it — aborted." % pulled)
+                self._thg_why = self._THG_TH
+                return None
+            owner.gcode.run_script_from_command(
+                "G1 E-%.3f F%d" % (self._THG_EDGE_STEP,
+                                   int(owner.feed_speed * 60.0)))
+            owner.gcode.run_script_from_command("M400")
+            owner.reactor.pause(
+                owner.reactor.monotonic() + owner.sensor_delay)
+            pulled += self._THG_EDGE_STEP
+        dist = abs(enc.get_distance())
+        gcmd.respond_info(
+            "SA CAL: Back %.0fmm to the toolhead sensor's edge — %.2fmm from "
+            "the extruder sensor's." % (pulled, dist))
+        return dist
 
     # ── c: the span between the two toolhead sensors ─────────────────────
     def _thg_measure_c(self, gcmd, path):
@@ -4080,56 +4096,8 @@ class SACalibration:
                 return None
 
         gcmd.respond_info(
-            "SA CAL: Measuring extruder sensor -> toolhead sensor in %.0fmm "
-            "steps, from the sensor's release edge..." % self._THG_STEP)
-
-        enc.set_direction(forward=True)
-        enc.reset_distance()
-        moved = 0.0
-        dead  = 0
-        said  = 0.0
-        while moved < self._THG_SYNC_MAX:
-            if owner._toolhead_sensor_active(path):
-                break
-            prev = moved
-            self._thg_feed()
-            owner.reactor.pause(
-                owner.reactor.monotonic() + owner.sensor_delay)
-            moved = abs(enc.get_distance())
-
-            # Report progress: 2mm steps to a 200mm cap can be fifty silent
-            # seconds, which looks like a hang.
-            if moved - said >= 10.0:
-                said = moved
-                gcmd.respond_info(
-                    "SA CAL: %.0fmm fed, waiting for the toolhead sensor..."
-                    % moved)
-
-            # And stop when nothing is actually moving. The encoder is the
-            # only thing here that knows the difference between feeding and
-            # merely commanding a feed.
-            if moved - prev < self._THG_STEP * 0.3:
-                dead += 1
-                if dead >= 3:
-                    gcmd.respond_info(
-                        "SA CAL: Drive commanded %.0fmm with no encoder motion "
-                        "on path %d — the filament is not moving. Check for a "
-                        "jam at the toolhead, or that the drive still has grip. "
-                        "Nothing saved."
-                        % (dead * self._THG_STEP, path))
-                    self._thg_why = self._THG_STUCK
-                    return None
-            else:
-                dead = 0
-        else:
-            gcmd.respond_info(
-                "SA CAL: Toolhead sensor never triggered in %.0fmm, though the "
-                "filament kept moving. Check the sensor, or that the two are "
-                "not crossed (step 10)." % self._THG_SYNC_MAX)
-            self._thg_why = self._THG_TH
-            return None
-
-        return abs(enc.get_distance())
+            "SA CAL: Measuring extruder sensor -> toolhead sensor...")
+        return self._thg_to_toolhead(gcmd, path)
 
     # ── a: where the extruder gears actually are ─────────────────────────
     def _thg_measure_a(self, gcmd, path, c):
@@ -4214,7 +4182,11 @@ class SACalibration:
             self._thg_why = self._THG_EXT
             return None
 
-        return abs(enc.get_distance())
+        a = abs(enc.get_distance())
+        gcmd.respond_info(
+            "SA CAL: Pulled back %.2fmm in all, against %.2fmm on the way in."
+            % (pulled + a, c))
+        return a
 
     # ── b: the operator is the sensor ────────────────────────────────────
     def _thg_begin_b(self, gcmd, path, c):
@@ -4229,46 +4201,18 @@ class SACalibration:
             "first measurement, so the two should agree.")
 
         cold = None
-        self._thg_why = None
         try:
             cold = seq._allow_cold_extrude(path)
             owner.gcode.run_script_from_command("M83")
             motion.servo_engage()
-            enc.set_direction(forward=True)
-            enc.reset_distance()
-            moved = 0.0
-            dead  = 0
-            while moved < self._THG_SYNC_MAX + 50.0:
-                if owner._toolhead_sensor_active(path):
-                    break
-                prev = moved
-                self._thg_feed()
-                owner.reactor.pause(
-                    owner.reactor.monotonic() + owner.sensor_delay)
-                moved = abs(enc.get_distance())
-                if moved - prev < self._THG_STEP * 0.3:
-                    dead += 1
-                    if dead >= 3:
-                        gcmd.respond_info(
-                            "SA CAL: No encoder motion on the way back to the "
-                            "toolhead sensor — aborted, nothing saved.")
-                        self._thg_why = self._THG_STUCK
-                        break
-                else:
-                    dead = 0
-            else:
-                gcmd.respond_info(
-                    "SA CAL: Toolhead sensor did not trigger on the way back "
-                    "— aborted.")
-                self._thg_why = self._THG_TH
+            c2 = self._thg_to_toolhead(gcmd, path)
         finally:
             seq._restore_extrude_floor(cold)
 
-        if self._thg_why:
+        if c2 is None:
             self._thg_abort(gcmd, path)
             return
 
-        c2 = abs(enc.get_distance())
         spread = abs(c2 - c)
         owner._cal_data['c2'] = c2
         gcmd.respond_info(
