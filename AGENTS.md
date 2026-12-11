@@ -282,6 +282,9 @@ judged rather than followed blindly.
   The gear holds the filament and the motor holds the gear, so engaging the
   servo alone locks it solid: engage, then `drive_disable()`. Re-energize while
   anything is measured, and release again before the next reposition.
+- Feed into an extruder only with the head at the purge position, where a load
+  does it. On the Voron one toolhead's tip jammed just past its gears every
+  time the head was on the cooling pad, and never at the purge position.
 - Use the gate exit as the hand-measurement datum: set the tip flush, feed,
   measure what sticks out. It needs no tape or marker.
 - A hand test cannot pass on a reading alone when the reading is what is under

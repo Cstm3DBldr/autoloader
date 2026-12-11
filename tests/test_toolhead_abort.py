@@ -61,7 +61,9 @@ def run(fed, grip=True):
         st.enc = fed
         return False
     owner.sequences = types.SimpleNamespace(
-        _is_homed=lambda: True, _switch_tool=lambda g, p: None,
+        _park=lambda g, printing: st.calls.append("pad"),
+        _move_to_purge_position=lambda g, printing: st.calls.append("front"),
+        _switch_tool=lambda g, p: None,
         _allow_cold_extrude=lambda p: None,
         _restore_extrude_floor=lambda c: st.calls.append("floor"),
         _engage_check=lambda g, p: grip,
@@ -89,7 +91,9 @@ def run(fed, grip=True):
 state, calls, dialog = run(fed=30.)
 check("jam: state cleared", state, None)
 # The floor goes back before the unload, which sets its own.
-check("jam: unloaded to the gate", calls, ["feed", "floor", "unload quietly"])
+# And it is fed at the front, as a load is: on the pad the tip jams.
+check("jam: unloaded to the gate", calls,
+      ["pad", "front", "feed", "floor", "unload quietly"])
 check("jam: says what to do", dialog.startswith("T0's filament stopped in "
                                                 "the toolhead."), True)
 
@@ -99,7 +103,7 @@ check("missed sensor: says so", run(fed=150.)[2].startswith(
 
 state, calls, dialog = run(fed=0., grip=False)
 check("no grip: state cleared", state, None)
-check("no grip: not unloaded", calls, ["floor", "release"])
+check("no grip: not unloaded", calls, ["pad", "front", "floor", "release"])
 check("no grip: says what to do", dialog.startswith("The drive gear did not "
                                                     "grip T0"), True)
 
@@ -138,9 +142,8 @@ def to_toolhead(sensor_at=48., stuck=False):
 
 mm, sent, why = to_toolhead()
 check("measured: back to the sensor's edge", mm, 47.0)
-# Pushing in small steps is what jams the tip, so it may only ever pull.
-check("measured: never pushes the tip itself",
-      [g for g in sent if "E" in g and "E-" not in g or "STEPPER" in g], [])
+check("measured: only the extruder pulls it back",
+      {g.split(".")[0] for g in sent}, {"G1 E-1", "M400"})
 check("stuck sensor: gives up", to_toolhead(stuck=True)[::2],
       (None, sa_calibration.SACalibration._THG_TH))
 

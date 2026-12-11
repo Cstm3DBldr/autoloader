@@ -3915,9 +3915,7 @@ class SACalibration:
             "SA TOOLHEAD GEOMETRY — Path %d\n"
             "==============================" % path)
 
-        if not seq._is_homed():
-            gcmd.respond_info("SA CAL: Printer not homed — running G28...")
-            owner.gcode.run_script_from_command("G28")
+        seq._park(gcmd, False)
 
         # Mount the tool before any G1 E: _allow_cold_extrude lowers the floor
         # on this path's heater, but G1 E moves the active extruder, and with
@@ -3927,6 +3925,12 @@ class SACalibration:
 
         # Select, not merely home; see _select_path.
         self._select_path(gcmd, path)
+
+        # Where every load feeds into the extruder. On the Voron on 2026-12-11
+        # T0's tip jammed just past its gears seven times out of seven with
+        # the head on the cooling pad, and went straight in both times here,
+        # once hot and once cold.
+        seq._move_to_purge_position(gcmd, False)
 
         owner._cal_data  = {'path': path}
         owner._cal_state = 'thg_run_%d' % path
@@ -4008,11 +4012,7 @@ class SACalibration:
         """Take the tip from the extruder sensor's clear edge to the toolhead
         sensor's. Returns the mm between them, or None with _thg_why set.
 
-        In with a load's own feed, whole steps at feed_speed. Creeping in 2mm
-        at a time jams the tip just past the extruder gears: on the Voron on
-        2026-12-11 one tip jammed that way and then loaded normally, with
-        nothing changed between.
-
+        In with a load's own feed, so what passes here is what passes there.
         That overshoots the sensor by up to a step, so the extruder alone then
         pulls it back to the edge. The drive gear is off by then, which lets
         the filament straighten in the tube.
@@ -4167,8 +4167,10 @@ class SACalibration:
         owner.reactor.pause(owner.reactor.monotonic() + owner.servo_move_delay)
         enc.set_direction(forward=False)
         enc.reset_distance()
+        # The nip lies between the two sensors, so past c it is not coming.
+        cap    = c + 20.0
         backed = 0.0
-        while backed < self._THG_CLEAR_MAX:
+        while backed < cap:
             if not owner._extruder_sensor_active(path):
                 break
             motion.drive_move(-self._THG_STEP, speed=owner.feed_speed)
@@ -4178,7 +4180,7 @@ class SACalibration:
         else:
             gcmd.respond_info(
                 "SA CAL: Extruder sensor never cleared in %.0fmm — aborted."
-                % self._THG_CLEAR_MAX)
+                % cap)
             self._thg_why = self._THG_EXT
             return None
 
@@ -4220,7 +4222,6 @@ class SACalibration:
             % (c2, c, spread))
 
         seq._heat_for_load(gcmd, path)
-        seq._move_to_purge_position(gcmd, False)
 
         # The drive is released for the nozzle hunt, so the extruder alone
         # drags filament through the Bowden. Read what moved rather than what
