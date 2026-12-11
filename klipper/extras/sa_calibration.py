@@ -659,8 +659,9 @@ class SACalibration:
                     "toolhead sensors, then the gear nip — found by retracting "
                     "until the extruder stops moving filament, which the "
                     "encoder can see because it is fixed on this lane.",
-                    "Then it heats and asks you to watch the nozzle. Nudge "
-                    "until plastic comes out and say so. That is the toolhead "
+                    "Then it heats and asks you to watch the nozzle. Press "
+                    "until a press pushes a strand of plastic out and say so; "
+                    "a slow drip is only ooze. That is the toolhead "
                     "sensor to the melt, not to the nozzle tip: in a used "
                     "nozzle the old plastic flows as soon as the filament "
                     "reaches it, and that is the point every load fills to. "
@@ -3878,7 +3879,7 @@ class SACalibration:
     _THG_CLEAR_MAX  = 200.0  # cap: drive retract to the extruder sensor edge
     _THG_NOZZLE_MAX = 250.0  # cap: total extruded hunting the melt
     _THG_COARSE     = 10.0   # mm per press, coarse
-    _THG_FINE       = 1.0    # mm per press, fine
+    _THG_FINE       = 2.0    # mm per press, fine. 1mm looks like ooze.
 
     def calibrate_toolhead(self, gcmd):
         """Measure c and a cold, then heat and ask the operator for b."""
@@ -4238,16 +4239,14 @@ class SACalibration:
     def _thg_prompt_b(self, gcmd, path):
         owner = self.owner
         b = float(owner._cal_data.get('b', 0.0))
-        path_i = int(owner._cal_data.get('path', 0))
-        meas = abs(owner._encoder(path_i).get_distance())
         self._prompt(
             gcmd,
-            "Watch the nozzle. Extrude until plastic comes out, then say so. "
-            "Old plastic in the nozzle is fine: this measures to the melt.",
+            "Watch the nozzle. Press until a press pushes a strand of plastic "
+            "out. A slow drip is only ooze: keep pressing.",
             "SA_RESPOND VALUE=coarse",
             "SA_RESPOND VALUE=fine",
             "SA_RESPOND VALUE=seen",
-            detail="Encoder %.1fmm (asked for %.1f)." % (meas, b),
+            detail="Pushed %.0fmm so far." % b,
             choices=[("+%.0fmm" % self._THG_COARSE, "coarse", "secondary"),
                      ("+%.0fmm" % self._THG_FINE,   "fine",   "secondary"),
                      ("PLASTIC SHOWING", "seen", "primary")])
@@ -4321,20 +4320,16 @@ class SACalibration:
             self._thg_prompt_b(gcmd, path)
             return
 
+        # What was pushed, not what the encoder saw, since a load fills to
+        # here by pushing the same way. On the Voron the encoder reads about
+        # 3mm less: the filament's slack in the tube, taken up by the
+        # first press before this end of it moves.
         enc_b = abs(owner._encoder(path).get_distance())
-        if enc_b > 0.5:
-            if abs(enc_b - b) > max(2.0, b * 0.05):
-                gcmd.respond_info(
-                    "SA CAL: The extruder was asked for %.1fmm and the encoder "
-                    "saw %.1fmm. It is pulling filament through the whole "
-                    "Bowden on its own here, so the difference is slip — the "
-                    "measured figure is the one used." % (b, enc_b))
-            b = enc_b
-        else:
+        if enc_b < b * 0.8:
             gcmd.respond_info(
-                "SA CAL: The encoder saw nothing during the nozzle hunt, so "
-                "the commanded %.1fmm is used instead. Worth a look: "
-                "this lane's encoder should count whatever moves." % b)
+                "SA CAL: The extruder pushed %.1fmm and the encoder saw only "
+                "%.1fmm, so it may have slipped. Measure this one again "
+                "before you trust it." % (b, enc_b))
 
         # The operator presses until plastic shows, so the filament reached
         # the melt somewhere inside the last press, never at its end. The
@@ -4346,10 +4341,8 @@ class SACalibration:
             b = max(0.0, b - last / 2.0)
             gcmd.respond_info(
                 "SA CAL: Plastic showed somewhere inside the last %.0fmm "
-                "press, so %.2fmm is the midpoint of %.2f-%.2f rather than "
-                "the end of the push. Finish on +%.0fmm next time and that "
-                "uncertainty drops to half a millimeter."
-                % (last, b, raw - last, raw, self._THG_FINE))
+                "press, so %.1fmm is the middle of %.1f-%.1f."
+                % (last, b, raw - last, raw))
 
         c = float(owner._cal_data.get('c', 0.0))
         c2 = float(owner._cal_data.get('c2', 0.0))
