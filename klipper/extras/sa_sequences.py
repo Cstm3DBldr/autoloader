@@ -1006,17 +1006,24 @@ class SASequences:
         blast_speed = owner.blast_speed()
         target      = owner._bowden_lengths[path]
 
-        start_enc = enc.get_distance()
-        # Park datum -> extruder sensor, as SA_CALIBRATE_BOWDEN measured it.
-        expected  = target - start_enc
-
         # Sensor-stopped blast, where the path has one: the move ends when the
         # filament reaches the extruder sensor, so a park that misreported the
         # position cannot drive it into the gears. The calibrated length is
         # the yardstick rather than the distance; the cap is where the polled
         # approach below would give up anyway.
+        #
+        # Twice, because "Communication timeout during homing" is the failure
+        # to expect: the sensor and the motor are on different boards, and the
+        # host was late for an instant. The drive has stopped, and the encoder
+        # says how far it got, so the second try feeds only what is left.
         res = None
-        if expected > 0 and not owner._extruder_sensor_active(path):
+        for last_try in (False, True):
+            start_enc = enc.get_distance()
+            # Park datum -> extruder sensor, as SA_CALIBRATE_BOWDEN measured
+            # it.
+            expected = target - start_enc
+            if expected <= 0 or owner._extruder_sensor_active(path):
+                break
             cap = target * 1.10 - start_enc
             try:
                 gcmd.respond_info(
@@ -1024,11 +1031,8 @@ class SASequences:
                     "(calibrated %.1fmm, %.0fmm at most)..."
                     % (blast_speed, expected, cap))
                 res = motion.drive_to_sensor(path, cap, blast_speed)
+                break
             except Exception as e:
-                # "Communication timeout during homing" is the one to expect:
-                # the sensor and the motor are on different boards. The drive
-                # has stopped; the polled approach finishes from there.
-                #
                 # Catch anything, not only command_error: an exception
                 # escaping a gcode handler shuts Klipper down, and the polled
                 # approach is a safe fallback. A real shutdown still goes up.
@@ -1036,13 +1040,13 @@ class SASequences:
                     raise
                 logging.exception(
                     "Autoloader: sensor-stopped blast failed on path %d", path)
+                # res stays None, not False: the move may have failed before
+                # it started, so the polled blast below runs from wherever the
+                # filament actually is -- measured, not assumed.
                 gcmd.respond_info(
-                    "SA: WARNING — the sensor-stopped blast failed (%s). "
-                    "Finishing with the polled blast." % e)
-                # None, not False: the move may have failed before it started,
-                # so the polled blast below runs from wherever the filament
-                # actually is -- measured, not assumed.
-                res = None
+                    "SA: WARNING — the sensor-stopped blast failed (%s). %s"
+                    % (e, "Finishing with the polled blast." if last_try
+                       else "Trying it once more."))
         if (from_unknown and not res
                 and not owner._extruder_sensor_active(path)):
             # No datum, so the polled blast below would be 98% of a Bowden

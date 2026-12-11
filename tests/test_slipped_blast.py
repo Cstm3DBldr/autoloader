@@ -22,16 +22,20 @@ def check(what, got, want):
         failures.append("%s: got %r, want %r" % (what, got, want))
 
 
-def blast(slip, moves=True, sensor_dead=False, from_unknown=False):
+def blast(slip, moves=True, sensor_dead=False, from_unknown=False, drops=0):
     """(result, speeds of every feed, last message) of a 1480mm Bowden.
 
     *slip* is how much of the first feed the gear slips; with *moves* False
-    the filament then never moves again."""
+    the filament then never moves again. The connection drops out 400mm into
+    each of the first *drops* feeds."""
     st = types.SimpleNamespace(at=0.0, speeds=[], said=[])
 
     def drive_to_sensor(path, dist, speed):
         first = not st.speeds
         st.speeds.append(speed)
+        if len(st.speeds) <= drops:
+            st.at += 400.0
+            raise RuntimeError("Communication timeout during homing")
         go = dist - slip if first else (dist if moves else 0.0)
         room = 1480.0 - st.at
         if go >= room and not sensor_dead:
@@ -81,6 +85,16 @@ check("dead sensor: the old advice", "SA_CALIBRATE_BOWDEN" in said, True)
 # Bounded: a slip with a dead sensor stops at what the encoder says is left.
 ok, speeds, _ = blast(slip=343, sensor_dead=True)
 check("slip and a dead sensor: bounded", (ok, len(speeds) <= 10), (False, True))
+
+# A dropped connection stops the feed part way. Nothing is wrong with the
+# filament, so it is tried again rather than sent back to the gate.
+for unknown in (False, True):
+    check("dropped once, unknown=%s" % unknown,
+          blast(slip=0, drops=1, from_unknown=unknown)[:2],
+          (True, [160.0, 160.0]))
+ok, speeds, said = blast(slip=0, drops=2, from_unknown=True)
+check("dropped twice from an unknown start", (ok, len(speeds)), (False, 2))
+check("dropped twice: never blind", "will not blast blind" in said, True)
 
 if failures:
     print("\n".join("FAIL  " + f for f in failures))
