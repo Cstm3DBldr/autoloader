@@ -115,14 +115,41 @@ check("no grip: bounded", pulls, int(cal._MELT_MAX / cal._MELT_STEP))
 check("no grip: asks again", owner._cal_state, "sen_th_melt")
 check("no grip: says the latch", "latch" in st.prompts[-1], True)
 
-# Straight after an unload the nozzle is hot: no pull, and it says why.
+# Straight after an unload the nozzle is hot: a cooling screen with the
+# temperature and no MEASURE button, kept current by the poll, then the
+# question once it is cool.
 cal, owner, st, gcmd = setup(40.0, temp=95.0)
+st.ks, st.buttons = [], []
+cal._emit_ui_prompt = lambda gcmd, title, body, buttons, **k: (
+    st.prompts.append(body), st.ks.append(k.get('ks_line')),
+    st.buttons.append([b[1] for b in buttons]))
+cal._sen_arm = lambda delay=0.25: st.gcode.append("poll %.0f" % delay)
 cal._melt_ask(gcmd)
-check("hot: warned at the ask", "95" in st.prompts[-1], True)
+check("hot: says the temperature", "95°C" in st.ks[-1], True)
+check("hot: short enough for the touchscreen", len(st.ks[-1]) <= 100, True)
+check("hot: no MEASURE button", "measure" in st.buttons[-1], False)
+check("hot: polls", st.gcode[-1], "poll 5")
 cal._melt_respond(gcmd, "measure")
 check("hot: no pull", any(g.startswith("G1") for g in st.gcode), False)
-check("hot: asks again", owner._cal_state, "sen_th_melt")
-check("hot: says why", "under 50" in st.prompts[-1], True)
+check("hot: still the cooling screen", "95°C" in st.ks[-1], True)
+n = len(st.ks)
+owner.printer.lookup_object = lambda name: types.SimpleNamespace(
+    get_heater=lambda: types.SimpleNamespace(get_temp=lambda t: (94.0, 0.)))
+cal._melt_poll(gcmd)
+check("cooling: no redraw for a degree", len(st.ks), n)
+owner.printer.lookup_object = lambda name: types.SimpleNamespace(
+    get_heater=lambda: types.SimpleNamespace(get_temp=lambda t: (80.0, 0.)))
+cal._melt_poll(gcmd)
+check("cooling: redrawn", "80°C" in st.ks[-1], True)
+owner.printer.lookup_object = lambda name: types.SimpleNamespace(
+    get_heater=lambda: types.SimpleNamespace(get_temp=lambda t: (48.0, 0.)),
+    get_extruder=lambda: types.SimpleNamespace(get_name=lambda: "extruder"))
+cal._melt_poll(gcmd)
+check("cool: asks for the filament", "cool enough" in st.ks[-1], True)
+check("cool: MEASURE back", "measure" in st.buttons[-1], True)
+check("cool: no more polling", owner._cal_data['cooling'], None)
+cal._melt_respond(gcmd, "measure")
+check("cool: measures", owner._cal_data.get('melt'), 40.0)
 
 # A heater still on is turned off, but never in a print or a pause.
 cal, owner, st, gcmd = setup(40.0, target=220.0)

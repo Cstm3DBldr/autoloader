@@ -634,9 +634,9 @@ class SACalibration:
                   "MEASURE says the sensor still reads filament after the "
                   "whole pull: the extruder is not gripping. Close its latch "
                   "and press MEASURE again.",
-                  "MEASURE says the nozzle is hot: straight after an unload "
-                  "it is near 100°C. Wait until it reads under 50°C, then "
-                  "feed the filament down again.",
+                  "Straight after an unload the nozzle is near 100°C. The "
+                  "screen shows it cooling and asks for the filament once it "
+                  "is under 50°C, a few minutes.",
                   "One head far off the others — the filament stopped on "
                   "something above the hotend, or that nozzle holds old "
                   "plastic higher up. Measure it again after a load and "
@@ -1871,6 +1871,10 @@ class SACalibration:
         st    = owner._cal_state or ''
         waiting  = st.startswith('sen_') and st.endswith('_wait')
         asking   = st.startswith('sen_') and st.endswith('_confirm')
+        if st == 'sen_th_melt':
+            if owner._cal_data.get('cooling'):
+                self._melt_poll(gcmd)
+            return
         if st == 'sen_entry_pass' and owner._cal_data.get('refill'):
             # Passed, and waiting for the roll to go back in. No deadline:
             # CONTINUE is the operator's, whenever they are ready.
@@ -2021,6 +2025,7 @@ class SACalibration:
     # Above this the filament does not stop at the melt, it goes into it.
     # Straight after an unload the nozzle is still near 100°C.
     _MELT_COLD_MAX = 50.0
+    _MELT_POLL     = 5.0    # s between temperature reads while it cools
 
     def _melt_heat(self, path):
         """(temperature, target) of this path's hotend, or (None, None)."""
@@ -2055,11 +2060,11 @@ class SACalibration:
                 % owner._extruder_names[path])
             gcmd.respond_info("SA CAL: T%d's heater turned off — this "
                               "measurement is made cold." % path)
-        if note is None and temp is not None and temp > self._MELT_COLD_MAX:
-            note = ("The nozzle reads %.0f°C. Wait until it is under %.0f°C "
-                    "before feeding the filament down."
-                    % (temp, self._MELT_COLD_MAX))
         owner._cal_state = 'sen_th_melt'
+        if temp is not None and temp > self._MELT_COLD_MAX:
+            self._melt_cooling(gcmd, temp)
+            return
+        d['cooling'] = None
         self._emit_ui_prompt(
             gcmd, self._ui_title() + " · ✓ sensors pass",
             ("%s — path %d" % (self._SEN_TITLE['th'], path) + NL + NL
@@ -2074,9 +2079,51 @@ class SACalibration:
              ("SKIP", "skip", "secondary")],
             footer=[("STOP", "abort", "error")],
             # Last, and self-sufficient: the touchscreen keeps only this line.
-            ks_line=((note + " ") if note else "✓ Sensors pass. ")
-            + "Turn the knob to feed filament down until it stops in the "
-              "hotend, then MEASURE.")
+            ks_line=(note + " Then MEASURE.") if note else
+            ("✓ Sensors pass. Turn the knob until the filament stops in the "
+             "hotend, then MEASURE."))
+
+    def _melt_cooling(self, gcmd, temp):
+        """Too hot to measure: say so, with the temperature, and keep it
+        current. The sensor poll re-draws it as the nozzle cools, and asks
+        for the filament once it is cool enough. No MEASURE button meanwhile:
+        a button that cannot work only looks broken."""
+        owner = self.owner
+        d     = owner._cal_data
+        path  = d['path']
+        d['cooling'] = int(round(temp))
+        self._emit_ui_prompt(
+            gcmd, self._ui_title() + " · nozzle %d°C, cooling" % d['cooling'],
+            ("%s — path %d" % (self._SEN_TITLE['th'], path) + NL + NL
+             + "Both sensors pass. Last, how far filament goes in." + NL + NL
+             + "Wait: the nozzle is %d°C. It has to be under %.0f°C, or the "
+               "filament goes into the melt instead of stopping at it. This "
+               "screen updates as it cools." % (d['cooling'],
+                                                self._MELT_COLD_MAX) + NL + NL
+             + "If filament is already down in the hotend, pull it out and "
+               "feed it again once this says it is cool."),
+            [("SKIP", "skip", "secondary")],
+            footer=[("STOP", "abort", "error")],
+            ks_line="Wait: nozzle %d°C, too hot to measure. This updates and "
+                    "says when it is under %.0f°C." % (d['cooling'],
+                                                      self._MELT_COLD_MAX))
+        self._sen_arm(self._MELT_POLL)
+
+    def _melt_poll(self, gcmd):
+        """Re-draw the cooling screen every few degrees; ask for the filament
+        once the nozzle is cool enough."""
+        owner = self.owner
+        d     = owner._cal_data
+        temp, _ = self._melt_heat(d['path'])
+        if temp is None or temp <= self._MELT_COLD_MAX:
+            self._melt_ask(gcmd, note=(
+                "✓ Nozzle %.0f°C, cool enough. Turn the knob until the "
+                "filament stops in the hotend." % (temp or 0.0)))
+            return
+        if d['cooling'] - temp >= 3.0:
+            self._melt_cooling(gcmd, temp)
+            return
+        self._sen_arm(self._MELT_POLL)
 
     def _melt_respond(self, gcmd, value):
         owner = self.owner
@@ -2094,11 +2141,7 @@ class SACalibration:
             return
         temp, _ = self._melt_heat(path)
         if temp is not None and temp > self._MELT_COLD_MAX:
-            self._melt_ask(gcmd, note=(
-                "The nozzle reads %.0f°C. MEASURE needs it under %.0f°C, so "
-                "the filament stops at the melt instead of going into it. "
-                "Pull the filament out, wait, then feed it down again."
-                % (temp, self._MELT_COLD_MAX)))
+            self._melt_cooling(gcmd, temp)
             return
         if not owner._toolhead_sensor_active(path):
             self._melt_ask(gcmd, note=(
