@@ -262,7 +262,7 @@ filament already at the nozzle only heats and purges.
    (without one: a set distance past the extruder sensor), then release the
    drive gear.
 8. Fill the nozzle and purge: the toolhead-sensor-to-melt distance measured
-   by `SA_CALIBRATE_TOOLHEAD` (`fill_nozzle_length` until then), plus the
+   by `SA_TEST_TOOLHEAD_SENSORS` (`fill_nozzle_length` until then), plus the
    profile's purge length. The melt is where plastic starts to flow in a
    loaded nozzle, short of the tip. After a color change it purges at least
    the gear-to-melt column.

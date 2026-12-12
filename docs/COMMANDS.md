@@ -51,14 +51,14 @@ Start with the calibration guide: the touchscreen's Autoloader, Calibration, or 
 | `SA_BUZZ_CHECK MOTOR=drive\|selector` | Buzz a motor then ask which way it went, and fix it if wrong. |
 | `SA_SET_DIRECTION MOTOR=drive\|selector [INVERT=0\|1]` | Flip or set a motor's direction and save it. |
 | `SA_TEST_ENTRY_SENSORS [TOOL=N]` | Prove a path's entry sensor by hand. |
-| `SA_TEST_TOOLHEAD_SENSORS [TOOL=N]` | Prove a toolhead's extruder and toolhead sensors by hand, Bowden off. |
+| `SA_TEST_TOOLHEAD_SENSORS [TOOL=N]` | Prove a toolhead's extruder and toolhead sensors by hand, Bowden off, then measure the toolhead sensor to the melt: filament fed down until it stops, counted back by the extruder. |
 | `SA_CALIBRATE_SERVO` | Find the servo's gripping angle safely: arm off, fit at rest, then step toward the gear. |
 | `SA_CALIBRATE_SELECTOR` | Automated selector position calibration (interactive) |
 | `SA_CALIBRATE_DRIVE` | Interactive drive motor rotation_distance calibration |
 | `SA_CALIBRATE_ENCODER TOOL=N` | Interactive encoder mm_per_pulse calibration. |
 | `SA_CALIBRATE_ENCODER_SPEED TOOL=N tests one path; with no TOOL, every path parked at its gate. A path loaded to its toolhead is refused: unload it first. [TOOL=N]` | Find the fastest feed each encoder counts accurately, and save the slowest path's as encoder_max_speed. |
 | `SA_CALIBRATE_BOWDEN TOOL=N` | Guided Bowden tube length calibration. |
-| `SA_CALIBRATE_TOOLHEAD TOOL=N` | Measure toolhead geometry with the encoder. |
+| `SA_CALIBRATE_TOOLHEAD TOOL=N` | Measure, cold, the extruder sensor to the gears and to the toolhead sensor with the encoder, then park the filament at the gate. |
 | `SA_HIGH_SPEED [ENABLE=0\|1]` | Blast at the encoder's measured top speed, or slow for a first setup. |
 | `SA_SET_CONFIG PARAM=name VALUE=val` | Change a setting now and keep it in user.cfg. |
 

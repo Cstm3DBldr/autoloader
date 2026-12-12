@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# Tests for the toolhead sensor test's last part, run without a printer
+#
+# Filament fed down by hand until it stops in the hotend, then pulled back by
+# the extruder until the toolhead sensor clears: that count is the toolhead
+# sensor to the melt. It replaced extruding until the operator saw plastic,
+# which read 41mm and 55mm on the same head.
+#
+#     python3 tests/test_melt_measure.py
+import os
+import sys
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "klipper", "extras"))
+import sa_calibration  # noqa: E402
+
+failures = []
+
+
+def check(what, got, want):
+    if got != want:
+        failures.append("%s: got %r, want %r" % (what, got, want))
+
+
+def setup(depth, active="extruder", grips=True, was=41.0):
+    """T0's filament *depth* mm past the toolhead sensor's clear edge.
+    Returns (cal, owner, state)."""
+    st = types.SimpleNamespace(depth=depth, gcode=[], said=[], saved={},
+                               prompts=[], passed=False)
+
+    def run_script(g):
+        st.gcode.append(g)
+        if g.startswith("G1 E-") and grips:
+            st.depth -= float(g.split()[1][2:])
+
+    owner = types.SimpleNamespace(
+        _cal_state=None, _cal_data={'path': 0, 'proved': []},
+        _extruder_names=["extruder"], _toolhead_to_nozzle=[was],
+        sensor_delay=0,
+        _toolhead_sensor_active=lambda p: st.depth > 0,
+        reactor=types.SimpleNamespace(monotonic=lambda: 0.,
+                                      pause=lambda t: None),
+        gcode=types.SimpleNamespace(run_script_from_command=run_script),
+        printer=types.SimpleNamespace(lookup_object=lambda n: (
+            types.SimpleNamespace(get_extruder=lambda: types.SimpleNamespace(
+                get_name=lambda: active)))),
+        sequences=types.SimpleNamespace(
+            _allow_cold_extrude=lambda p: "cold",
+            _restore_extrude_floor=lambda t: st.gcode.append("floor back")))
+    cal = object.__new__(sa_calibration.SACalibration)
+    cal.owner = owner
+    cal._emit_ui_prompt = lambda gcmd, title, body, *a, **k: \
+        st.prompts.append(body)
+    cal._prompt = lambda gcmd, title, *a, **k: st.prompts.append(
+        title + " " + k.get('detail', ''))
+    cal._ui_title = lambda: "Step 10"
+    cal._save_variables = st.saved.update
+    cal._sen_pass_render = lambda gcmd: setattr(st, 'passed', True)
+    gcmd = types.SimpleNamespace(respond_info=st.said.append)
+    return cal, owner, st, gcmd
+
+
+# Measured, then saved: the count of 1mm pulls until the sensor cleared.
+cal, owner, st, gcmd = setup(47.4)
+cal._melt_ask(gcmd)
+check("asks with the motor off", st.gcode[-1],
+      "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
+check("asks", owner._cal_state, "sen_th_melt")
+cal._melt_respond(gcmd, "measure")
+check("measured", owner._cal_data.get('melt'), 48.0)
+check("asks before saving", owner._cal_state, "sen_th_melt_save")
+check("shows the old value", "was 41.0" in st.prompts[-1], True)
+check("cold floor put back", "floor back" in st.gcode, True)
+check("motor off after", st.gcode[-1],
+      "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
+cal._melt_save_respond(gcmd, "yes")
+check("saved", st.saved, {'toolhead_to_nozzle_0': 48.0})
+check("in use at once", owner._toolhead_to_nozzle[0], 48.0)
+check("then the pass screen", (owner._cal_state, st.passed),
+      ("sen_th_pass", True))
+
+# Not saved: the old value stays.
+cal, owner, st, gcmd = setup(30.0)
+cal._melt_ask(gcmd)
+cal._melt_respond(gcmd, "measure")
+cal._melt_save_respond(gcmd, "no")
+check("don't save", (st.saved, owner._toolhead_to_nozzle[0], st.passed),
+      ({}, 41.0, True))
+
+# The filament has not reached the toolhead sensor: nothing is driven.
+cal, owner, st, gcmd = setup(0.0)
+cal._melt_ask(gcmd)
+cal._melt_respond(gcmd, "measure")
+check("not in: asks again", owner._cal_state, "sen_th_melt")
+check("not in: no pull", any(g.startswith("G1") for g in st.gcode), False)
+check("not in: says why", "reads CLEAR" in st.prompts[-1], True)
+
+# Another tool active: G1 E would drive the wrong extruder.
+cal, owner, st, gcmd = setup(40.0, active="extruder1")
+cal._melt_ask(gcmd)
+cal._melt_respond(gcmd, "measure")
+check("wrong tool: no pull", any(g.startswith("G1") for g in st.gcode), False)
+
+# The extruder does not grip: bounded, and it says so.
+cal, owner, st, gcmd = setup(40.0, grips=False)
+cal._melt_ask(gcmd)
+cal._melt_respond(gcmd, "measure")
+pulls = sum(1 for g in st.gcode if g.startswith("G1 E-"))
+check("no grip: bounded", pulls, int(cal._MELT_MAX / cal._MELT_STEP))
+check("no grip: asks again", owner._cal_state, "sen_th_melt")
+check("no grip: says the latch", "latch" in st.prompts[-1], True)
+
+# Skipped: nothing saved, on to the pass screen.
+cal, owner, st, gcmd = setup(40.0)
+cal._melt_ask(gcmd)
+cal._melt_respond(gcmd, "skip")
+check("skip", (st.saved, st.passed), ({}, True))
+
+if failures:
+    print("\n".join("FAIL  " + f for f in failures))
+    sys.exit(1)
+print("melt measure: all passed")

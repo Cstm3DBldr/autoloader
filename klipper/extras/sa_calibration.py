@@ -86,9 +86,6 @@ class SACalibration:
                 self._enc_respond(gcmd, state, val)
             elif state.startswith('bow_'):
                 self._bow_respond(gcmd, state, val)
-            elif state.startswith('thg_unload_'):
-                self._thg_unload_respond(
-                    gcmd, int(state.rsplit('_', 1)[-1]), val)
             elif state.startswith('thg_'):
                 self._thg_respond(gcmd, state, val)
             elif state == 'load_purge':
@@ -610,7 +607,8 @@ class SACalibration:
                  "middle of the bed first, so pick a path only when the "
                  "printer is clear. Then, with the Bowden off: push a scrap of "
                  "filament into the inlet, feed it past the gears by hand, and "
-                 "pull it out.",
+                 "pull it out. Last, feed it down until it stops in the "
+                 "hotend and press MEASURE.",
          'buttons': [],
          'grid': ('toolhead_sensor_ok', "proved",
                   "SA_TEST_TOOLHEAD_SENSORS TOOL={t}"),
@@ -619,14 +617,27 @@ class SACalibration:
                     "Both read CLEAR when empty.",
                     "The extruder sensor sees the filament BEFORE the toolhead "
                     "one — that ordering is the point of the test.",
-                    "Both clear again on the way out."],
+                    "Both clear again on the way out.",
+                    "Last, the extruder motor turns off so its knob turns. "
+                    "Feed filament down until it stops, cold, at the bottom "
+                    "of the hotend, and press MEASURE. The extruder pulls it "
+                    "back until the toolhead sensor clears and asks before "
+                    "saving that distance: toolhead sensor to the melt, how "
+                    "far every load fills past the sensor."],
          'warn': ["The far sensor triggers first — they are crossed. Swap the "
                   "two connectors or the two pins.",
                   "Reads FILAMENT while empty — that pin is inverted.",
                   "Do this before the Bowden step: that one blasts filament "
                   "most of a meter at speed and stops on the extruder sensor. "
                   "Crossed, it stops on a sensor the filament has not reached, "
-                  "at the gears."]},
+                  "at the gears.",
+                  "MEASURE says the sensor still reads filament after the "
+                  "whole pull: the extruder is not gripping. Close its latch "
+                  "and press MEASURE again.",
+                  "One head far off the others — the filament stopped on "
+                  "something above the hotend, or that nozzle holds old "
+                  "plastic higher up. Measure it again after a load and "
+                  "unload."]},
 
         {'title': "Bowden tube length (per tool)", 'status': None,
          'hint': "Per path. Feeds from the drive gear until the extruder "
@@ -646,12 +657,12 @@ class SACalibration:
                   "whenever mm/pulse changes."]},
 
         {'title': "Toolhead geometry (per tool)", 'status': 'toolhead_geom',
-         'hint': "Per path. Measures the three distances inside the toolhead "
-                 "with this path's own encoder, and derives the other two. "
-                 "Needs the Bowden step done and the toolhead EMPTY — it "
-                 "starts from an unloaded head. On a new build, load and "
-                 "unload each head once first: a nozzle that has never held "
-                 "plastic measures to its tip instead of to the melt.",
+         'hint': "Per path. Measures the two distances between the toolhead "
+                 "sensors and the gears with this path's own encoder, cold, "
+                 "then parks the filament back at the gate. Needs the Bowden "
+                 "step done and the toolhead EMPTY. The third, toolhead "
+                 "sensor to the melt, is the last part of the toolhead sensor "
+                 "check.",
          'buttons': [],
          'grid': ('toolhead_geom_mm', "%.1fmm",
                   "SA_CALIBRATE_TOOLHEAD TOOL={t}"),
@@ -659,17 +670,10 @@ class SACalibration:
                     "toolhead sensors, then the gear nip — found by retracting "
                     "until the extruder stops moving filament, which the "
                     "encoder can see because it is fixed on this lane.",
-                    "Then it heats and asks you to watch the nozzle. Press "
-                    "until a press pushes a strand of plastic out and say so; "
-                    "a slow drip is only ooze. That is the toolhead "
-                    "sensor to the melt, not to the nozzle tip: in a used "
-                    "nozzle the old plastic flows as soon as the filament "
-                    "reaches it, and that is the point every load fills to. "
-                    "Nothing but an eye can measure it.",
                     "It feeds to the toolhead sensor twice and prints both "
                     "readings. They should agree within a millimeter or two.",
-                    "Ends with all five distances, three measured and two "
-                    "derived, and asks before saving them."],
+                    "Nothing heats. It parks the filament back at the gate, "
+                    "then asks before saving the two distances."],
          'warn': ["\"The extruder never lost grip\" — the encoder is not "
                   "counting on this lane, or the drive did not release. "
                   "Nothing was measured; no value is saved.",
@@ -1985,10 +1989,159 @@ class SACalibration:
         except Exception:
             logging.exception("SA CAL: could not record the sensor result")
 
-        # Show the pass on screen, so a passed test does not look skipped.
-        owner._cal_state = 'sen_%s_pass' % group
         d['proved'] = proved
         d['back'] = None
+        if group == 'th':
+            # The Bowden is off and the head is in reach: the one moment the
+            # melt can be measured by hand.
+            self._melt_ask(gcmd)
+            return
+        # Show the pass on screen, so a passed test does not look skipped.
+        owner._cal_state = 'sen_%s_pass' % group
+        self._sen_pass_render(gcmd)
+
+    # ── toolhead sensor -> melt, by hand ─────────────────────────────────
+    # The toolhead sensor test's last part. With the Bowden off and the
+    # extruder motor off, filament fed down with the extruder's knob stops,
+    # cold, at the bottom of the hotend. The extruder's own steps then pull it
+    # back until the toolhead sensor clears: how far a load pushes past that
+    # sensor before it meets the melt. It is saved as toolhead_to_nozzle, the
+    # name the measurement has always had.
+    _MELT_STEP  = 1.0    # mm per pull, as the edge hunts in SA_CALIBRATE_TOOLHEAD
+    _MELT_MAX   = 150.0  # cap: no hotend is this deep
+    _MELT_SPEED = 10.0   # mm/s
+
+    def _melt_release(self, path):
+        """Extruder motor off, so its knob turns by hand."""
+        owner = self.owner
+        try:
+            owner.gcode.run_script_from_command(
+                "SET_STEPPER_ENABLE STEPPER=%s ENABLE=0"
+                % owner._extruder_names[path])
+        except Exception:
+            logging.exception("SA CAL: could not release extruder %d", path)
+
+    def _melt_ask(self, gcmd, note=None):
+        owner = self.owner
+        d     = owner._cal_data
+        path  = d['path']
+        self._melt_release(path)
+        owner._cal_state = 'sen_th_melt'
+        self._emit_ui_prompt(
+            gcmd, self._ui_title() + " · ✓ sensors pass",
+            ("%s — path %d" % (self._SEN_TITLE['th'], path) + NL + NL
+             + ((note + NL + NL) if note else "")
+             + "Both sensors pass. Last, how far filament goes in." + NL + NL
+             + "Feed filament into the inlet and turn the extruder knob until "
+               "it stops at the bottom of the hotend. The extruder motor is "
+               "off, so the knob turns." + NL + NL
+             + "Then press MEASURE. The extruder pulls it back and counts "
+               "until the toolhead sensor clears."),
+            [("MEASURE", "measure", "primary"),
+             ("SKIP", "skip", "secondary")],
+            footer=[("STOP", "abort", "error")],
+            # Last, and self-sufficient: the touchscreen keeps only this line.
+            ks_line=((note + " ") if note else "✓ Sensors pass. ")
+            + "Turn the knob to feed filament down until it stops in the "
+              "hotend, then MEASURE.")
+
+    def _melt_respond(self, gcmd, value):
+        owner = self.owner
+        d     = owner._cal_data
+        path  = d['path']
+        v     = str(value).strip().lower()
+        if v == 'skip':
+            gcmd.respond_info(
+                "SA CAL: Toolhead sensor to the melt skipped — T%d keeps its "
+                "earlier value." % path)
+            self._melt_done(gcmd)
+            return
+        if v != 'measure':
+            self._melt_ask(gcmd)
+            return
+        if not owner._toolhead_sensor_active(path):
+            self._melt_ask(gcmd, note=(
+                "The toolhead sensor reads CLEAR, so the filament has not "
+                "reached it. Feed it further down."))
+            return
+        # G1 E drives the active extruder, which the toolchange at the start
+        # of this test made this path's.
+        try:
+            active = owner.printer.lookup_object(
+                'toolhead').get_extruder().get_name()
+        except Exception:
+            active = None
+        if active != owner._extruder_names[path]:
+            self._melt_ask(gcmd, note=(
+                "T%d is not the active tool, so its extruder cannot be "
+                "driven. STOP, then start this test again." % path))
+            return
+
+        seq    = owner.sequences
+        pulled = 0.0
+        cold   = seq._allow_cold_extrude(path)
+        try:
+            owner.gcode.run_script_from_command("M83")
+            while pulled < self._MELT_MAX:
+                if not owner._toolhead_sensor_active(path):
+                    break
+                owner.gcode.run_script_from_command(
+                    "G1 E-%.3f F%d"
+                    % (self._MELT_STEP, int(self._MELT_SPEED * 60.0)))
+                owner.gcode.run_script_from_command("M400")
+                owner.reactor.pause(
+                    owner.reactor.monotonic() + owner.sensor_delay)
+                pulled += self._MELT_STEP
+        finally:
+            seq._restore_extrude_floor(cold)
+            self._melt_release(path)
+
+        if owner._toolhead_sensor_active(path):
+            self._melt_ask(gcmd, note=(
+                "Pulled back %.0fmm and the toolhead sensor still reads "
+                "filament, so the extruder is not gripping it. Close its "
+                "latch." % pulled))
+            return
+        gcmd.respond_info(
+            "SA CAL: T%d — the toolhead sensor cleared after %.0fmm pulled "
+            "back from where the filament stopped." % (path, pulled))
+        d['melt'] = pulled
+        owner._cal_state = 'sen_th_melt_save'
+        was = self._was(owner._toolhead_to_nozzle, path)
+        self._prompt(
+            gcmd,
+            "Save T%d's toolhead sensor to the melt?" % path,
+            "SA_RESPOND VALUE=yes",
+            "SA_RESPOND VALUE=no",
+            detail=("Toolhead sensor to the melt %.0fmm (was %s)"
+                    % (pulled, ("%.1f" % was) if was > 0 else "not measured")
+                    + NL + "Every load fills this far past the toolhead "
+                           "sensor."),
+            choices=[("SAVE", "yes", "primary"),
+                     ("DON'T SAVE", "no", "secondary")])
+
+    def _melt_save_respond(self, gcmd, value):
+        owner = self.owner
+        d     = owner._cal_data
+        path  = d['path']
+        melt  = float(d.get('melt', 0.0))
+        if self._yes(value) and melt > 0:
+            self._save_variables({'toolhead_to_nozzle_%d' % path: round(melt, 2)})
+            owner._toolhead_to_nozzle[path] = melt
+            gcmd.respond_info(
+                "SA CAL: T%d toolhead sensor to the melt saved: %.0fmm. Used "
+                "from the next load, no restart needed." % (path, melt))
+            d['proved'] = list(d.get('proved', ())) + [
+                "Toolhead sensor to the melt measured and saved: %.0fmm."
+                % melt]
+        else:
+            gcmd.respond_info(
+                "SA CAL: Not saved. T%d keeps its earlier toolhead sensor to "
+                "the melt." % path)
+        self._melt_done(gcmd)
+
+    def _melt_done(self, gcmd):
+        self.owner._cal_state = 'sen_th_pass'
         self._sen_pass_render(gcmd)
 
     def _sen_holds_roll(self, path):
@@ -2020,8 +2173,8 @@ class SACalibration:
             d['back'] = back
 
         if group == 'th':
-            do = ("Put the Bowden back on toolhead %d, then press CONTINUE."
-                  % path)
+            do = ("Take the filament out, put the Bowden back on toolhead %d, "
+                  "then press CONTINUE." % path)
             ks = "✓ PASSED. Both sensors work and are the right way round. " + do
         elif back is None:
             do = "Press CONTINUE."
@@ -2059,6 +2212,13 @@ class SACalibration:
     def _sen_respond(self, gcmd, state, value):
         owner = self.owner
         d     = owner._cal_data
+
+        if state == 'sen_th_melt':
+            self._melt_respond(gcmd, value)
+            return
+        if state == 'sen_th_melt_save':
+            self._melt_save_respond(gcmd, value)
+            return
 
         if state.endswith('_pass'):
             path, group = d.get('path', 0), d.get('group', 'entry')
@@ -3862,14 +4022,18 @@ class SACalibration:
     #
     #   c  a load's own feed past the toolhead sensor, then back to its edge
     #   a  retract until the extruder stops moving filament -- that is the nip
-    #   b  extrude until the operator sees filament leave the nozzle
+    #   b  not here: the toolhead sensor test measures it by hand (_melt_*)
     #
-    # The order is c, a, b. `a` must be measured while the tip is short of the
-    # melt zone, so it comes straight after `c` and before anything heats:
-    # pulling a hot tip back past the gears would need the tip former, whose
-    # "clear past gears" move destroys the event `a` measures. After `a` the
-    # tip sits at the extruder sensor edge, so the re-feed for `b` is only `c`
-    # millimeters, and it doubles as a repeatability check.
+    # The order is c, a, then c again. Nothing heats: `a` is the gears letting
+    # go of a cold tip, and after it the tip sits at the extruder sensor edge,
+    # so the repeat of `c` is a short feed and a repeatability check. Then
+    # the filament goes back to the gate, cold, as it came.
+    #
+    # b, toolhead sensor to the melt, was measured here by extruding until
+    # the operator saw plastic, which read whatever refilled the nozzle plus
+    # whatever the eye called ooze: T2 read 41 and 55 on the same head. With
+    # the Bowden off, filament fed by hand stops at the bottom of the hotend,
+    # and the extruder's own steps count it back to the toolhead sensor.
 
     _THG_STEP       = 2.0    # mm per increment while hunting an edge
     _THG_EDGE_STEP  = 1.0    # mm per increment back to the toolhead sensor
@@ -3877,12 +4041,9 @@ class SACalibration:
     _THG_FAR        = 100.0  # fed this far, the toolhead sensor missed it
     _THG_GRIP_MAX   = 200.0  # cap: retract hunting the gear nip
     _THG_CLEAR_MAX  = 200.0  # cap: drive retract to the extruder sensor edge
-    _THG_NOZZLE_MAX = 250.0  # cap: total extruded hunting the melt
-    _THG_COARSE     = 10.0   # mm per press, coarse
-    _THG_FINE       = 2.0    # mm per press, fine. 1mm looks like ooze.
 
     def calibrate_toolhead(self, gcmd):
-        """Measure c and a cold, then heat and ask the operator for b."""
+        """Measure c and a, then c again, all cold, and ask to save."""
         owner = self.owner
         seq   = owner.sequences
         path  = gcmd.get_int('TOOL', minval=0, maxval=owner.num_paths - 1)
@@ -3963,8 +4124,7 @@ class SACalibration:
             "SA CAL: extruder sensor -> toolhead sensor %.2fmm · "
             "extruder sensor -> gear nip %.2fmm." % (c, a))
 
-        # b needs a hot nozzle and an eye on it.
-        self._thg_begin_b(gcmd, path, c)
+        self._thg_finish(gcmd, path, c)
 
     # What the dialog says when a measurement stops. Each _thg_measure_* that
     # returns None has set _thg_why to one of these first.
@@ -3993,16 +4153,7 @@ class SACalibration:
         """
         owner = self.owner
         try:
-            if (owner._extruder_sensor_active(path)
-                    and not owner._toolhead_sensor_active(path)):
-                owner.path_states[path] = owner.STATE_UNKNOWN
-                owner._suppress_unload_prompt = True
-                try:
-                    owner.sequences.do_unload(gcmd, path)
-                finally:
-                    owner._suppress_unload_prompt = False
-            else:
-                owner.motion.servo_disengage()
+            self._thg_to_gate(gcmd, path)
         finally:
             self._clear()
         owner.show_dialog("T%d was not measured" % path,
@@ -4077,7 +4228,7 @@ class SACalibration:
         # Back off to the sensor's clear edge and start from there. A switch
         # releases at a different point from where it triggers, and `a` ends
         # on the clear edge, so every distance in this step shares one datum
-        # and the repeat reading in _thg_begin_b is comparable.
+        # and the repeat reading in _thg_finish is comparable.
         if owner._extruder_sensor_active(path):
             backed = 0.0
             enc.set_direction(forward=False)
@@ -4191,18 +4342,17 @@ class SACalibration:
             % (pulled + a, c))
         return a
 
-    # ── b: the operator is the sensor ────────────────────────────────────
-    def _thg_begin_b(self, gcmd, path, c):
-        """Re-feed to the toolhead sensor, heat, then hand over to the eye."""
+    # ── the repeat reading, then back to the gate ────────────────────────
+    def _thg_finish(self, gcmd, path, c):
+        """Feed to the toolhead sensor again, take the filament back to the
+        gate, then ask to save a and c."""
         owner  = self.owner
         seq    = owner.sequences
         motion = owner.motion
-        enc    = owner._encoder(path)
 
         gcmd.respond_info(
             "SA CAL: Feeding back to the toolhead sensor — this repeats the "
             "first measurement, so the two should agree.")
-
         cold = None
         try:
             cold = seq._allow_cold_extrude(path)
@@ -4211,223 +4361,93 @@ class SACalibration:
             c2 = self._thg_to_toolhead(gcmd, path)
         finally:
             seq._restore_extrude_floor(cold)
-
         if c2 is None:
             self._thg_abort(gcmd, path)
             return
 
-        spread = abs(c2 - c)
-        owner._cal_data['c2'] = c2
-        gcmd.respond_info(
-            "SA CAL: Repeat reading %.2fmm against %.2fmm — %.2fmm apart."
-            % (c2, c, spread))
-
-        seq._heat_for_load(gcmd, path)
-
-        # The drive is released for the nozzle hunt, so the extruder alone
-        # drags filament through the Bowden. Read what moved rather than what
-        # was asked for: this lane's encoder counts regardless of the drive,
-        # so extruder slip cannot inflate the saved figure.
-        motion.servo_disengage()
-        owner.reactor.pause(owner.reactor.monotonic() + owner.servo_move_delay)
-        enc.set_direction(forward=True)
-        enc.reset_distance()
-        owner._cal_data['b'] = 0.0
-        owner._cal_state = 'thg_nozzle_%d' % path
-        self._thg_prompt_b(gcmd, path)
-
-    def _thg_prompt_b(self, gcmd, path):
-        owner = self.owner
-        b = float(owner._cal_data.get('b', 0.0))
-        self._prompt(
-            gcmd,
-            "Watch the nozzle. Press until a press pushes a strand of plastic "
-            "out. A slow drip is only ooze: keep pressing.",
-            "SA_RESPOND VALUE=coarse",
-            "SA_RESPOND VALUE=fine",
-            "SA_RESPOND VALUE=seen",
-            detail="Pushed %.0fmm so far." % b,
-            choices=[("+%.0fmm" % self._THG_COARSE, "coarse", "secondary"),
-                     ("+%.0fmm" % self._THG_FINE,   "fine",   "secondary"),
-                     ("PLASTIC SHOWING", "seen", "primary")])
-
-    def _thg_cooldown(self, gcmd, path):
-        """Turn the heater off: this is the only step that heats and then
-        hands control back."""
-        try:
-            gcmd.respond_info("SA CAL: Turning off heater...")
-            self.owner.gcode.run_script_from_command(
-                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
-                % self.owner._extruder_names[path])
-        except Exception:
-            logging.exception("SA CAL: could not turn the heater off")
-
-    def _thg_respond(self, gcmd, state, value):
-        owner = self.owner
-        seq   = owner.sequences
-        path  = int(state.rsplit('_', 1)[-1])
-        v     = str(value).strip().lower()
-        b     = float(owner._cal_data.get('b', 0.0))
-
-        if state.startswith('thg_save_'):
-            d = owner._cal_data
-            if self._yes(value):
-                a, b, c = float(d['a']), float(d['b']), float(d['c'])
-                self._save_variables({
-                    'sensor_to_toolhead_%d' % path: round(c, 2),
-                    'toolhead_to_nozzle_%d' % path: round(b, 2),
-                    'sensor_to_gear_%d'     % path: round(a, 2),
-                })
-                owner._sensor_to_toolhead[path] = c
-                owner._toolhead_to_nozzle[path] = b
-                owner._sensor_to_gear[path]     = a
-                gcmd.respond_info(
-                    "SA CAL: Toolhead geometry for T%d saved — used from the "
-                    "next load, no restart needed." % path)
-                self._thg_offer_unload(gcmd, path, "Saved.")
-            else:
-                gcmd.respond_info(
-                    "SA CAL: Not saved. T%d keeps its earlier toolhead "
-                    "measurements." % path)
-                self._thg_offer_unload(gcmd, path, "Not saved.")
-            return
-
-        if v in ('coarse', 'fine'):
-            step = self._THG_COARSE if v == 'coarse' else self._THG_FINE
-            if b + step > self._THG_NOZZLE_MAX:
-                gcmd.respond_info(
-                    "SA CAL: %.0fmm extruded with nothing at the tip. That is "
-                    "further than any toolhead — stopping rather than pushing "
-                    "more into it." % b)
-                self._thg_cooldown(gcmd, path)
-                self._clear()
-                return
-            owner.gcode.run_script_from_command("M83")
-            seq._extrude_mm(step, seq._extrude_speed_mmm())
-            owner.gcode.run_script_from_command("M400")
-            owner._cal_data['b'] = b + step
-            owner._cal_data['last_step'] = step
-            self._thg_prompt_b(gcmd, path)
-            return
-
-        if v != 'seen':
-            gcmd.respond_info("SA CAL: Press one of the three buttons.")
-            return
-
-        if b <= 0.0:
-            gcmd.respond_info(
-                "SA CAL: Nothing has been extruded yet — nudge it first.")
-            self._thg_prompt_b(gcmd, path)
-            return
-
-        # What was pushed, not what the encoder saw, since a load fills to
-        # here by pushing the same way. On the Voron the encoder reads about
-        # 3mm less: the filament's slack in the tube, taken up by the
-        # first press before this end of it moves.
-        enc_b = abs(owner._encoder(path).get_distance())
-        if enc_b < b * 0.8:
-            gcmd.respond_info(
-                "SA CAL: The extruder pushed %.1fmm and the encoder saw only "
-                "%.1fmm, so it may have slipped. Measure this one again "
-                "before you trust it." % (b, enc_b))
-
-        # The operator presses until plastic shows, so the filament reached
-        # the melt somewhere inside the last press, never at its end. The
-        # midpoint is the unbiased estimate of a value known only to lie in
-        # (b - step, b].
-        last = float(owner._cal_data.get('last_step', 0.0))
-        if last > 0.0:
-            raw = b
-            b = max(0.0, b - last / 2.0)
-            gcmd.respond_info(
-                "SA CAL: Plastic showed somewhere inside the last %.0fmm "
-                "press, so %.1fmm is the middle of %.1f-%.1f."
-                % (last, b, raw - last, raw))
-
-        c = float(owner._cal_data.get('c', 0.0))
-        c2 = float(owner._cal_data.get('c2', 0.0))
-        if c2 > 0.0:
-            # Both readings are the same span from the same datum; average
-            # them rather than keep whichever came first.
-            gcmd.respond_info(
-                "SA CAL: Two readings of that span, %.2f and %.2f — using "
-                "the mean %.2fmm." % (c, c2, (c + c2) / 2.0))
-            c = (c + c2) / 2.0
         a = float(owner._cal_data.get('a', 0.0))
+        # Both readings are the same span from the same datum; average them
+        # rather than keep whichever came first.
+        gcmd.respond_info(
+            "SA CAL: Two readings of the span between the sensors, %.2f and "
+            "%.2f, %.2fmm apart — using the mean %.2fmm."
+            % (c, c2, abs(c2 - c), (c + c2) / 2.0))
+        c = (c + c2) / 2.0
 
-        nozzle_to_sensor = b + c
-        gear_to_nozzle   = max(0.0, c - a) + b
+        self._thg_to_gate(gcmd, path)
+
+        b = self._was(owner._toolhead_to_nozzle, path)
         gcmd.respond_info(
             "SA CAL: === TOOLHEAD GEOMETRY — path %d ===\n"
-            "  extruder sensor -> gear nip        %.2fmm   MEASURED\n"
-            "  extruder sensor -> toolhead sensor %.2fmm   MEASURED\n"
-            "  toolhead sensor -> melt            %.2fmm   estimate (your eye)\n"
-            "  melt -> extruder sensor            %.2fmm   estimate\n"
-            "  gear nip -> melt                   %.2fmm   estimate\n"
-            "The first two are sensor edges and repeat to a fraction of a "
-            "millimeter. The third is you calling when plastic came out. "
-            "In a loaded nozzle that is where the filament meets the "
-            "plastic already in the melt zone, short of the nozzle tip, "
-            "and it is the point a load fills to and the tip former pulls "
-            "back from. A color change purges the %.0fmm gear-to-melt "
-            "column; the same color uses the profile."
-            % (path, a, c, b, nozzle_to_sensor, gear_to_nozzle,
-               gear_to_nozzle))
+            "  extruder sensor -> gear nip        %.2fmm   measured\n"
+            "  extruder sensor -> toolhead sensor %.2fmm   measured\n"
+            "  toolhead sensor -> melt            %s"
+            % (path, a, c,
+               ("%.2fmm   from the toolhead sensor test" % b) if b > 0
+               else "not measured: the toolhead sensor test measures it"))
 
-        self._thg_cooldown(gcmd, path)
-
-        # Asked, never assumed, like every other calibration: the heater is
-        # already off, so the nozzle cools while this is read.
-        def was(lst):
-            try:
-                return float(lst[path] or 0.0)
-            except (IndexError, TypeError, ValueError):
-                return 0.0
-        owner._cal_data  = {'path': path, 'a': a, 'b': b, 'c': c}
+        owner._cal_data  = {'path': path, 'a': a, 'c': c}
         owner._cal_state = 'thg_save_%d' % path
         self._prompt(
             gcmd,
             "Save T%d's toolhead measurements?" % path,
             "SA_RESPOND VALUE=yes",
             "SA_RESPOND VALUE=no",
-            detail=("Sensor to gears %.1fmm (was %.1f)" % (a, was(owner._sensor_to_gear))
+            detail=("Sensor to gears %.1fmm (was %.1f)"
+                    % (a, self._was(owner._sensor_to_gear, path))
                     + NL + "Between the sensors %.1fmm (was %.1f)"
-                    % (c, was(owner._sensor_to_toolhead))
-                    + NL + "Toolhead sensor to melt %.1fmm (was %.1f)"
-                    % (b, was(owner._toolhead_to_nozzle))
-                    + NL + "The heater is off and cooling."),
+                    % (c, self._was(owner._sensor_to_toolhead, path))
+                    + NL + "The filament is back at the gate."),
             choices=[("SAVE", "yes", "primary"),
                      ("DON'T SAVE", "no", "secondary")])
 
-    def _thg_offer_unload(self, gcmd, path, lead):
-        """Offer to unload before moving on: measuring every path with one
-        roll means taking it back out of each head."""
+    def _thg_to_gate(self, gcmd, path):
+        """Take filament that stopped short of the toolhead sensor back to
+        the gate, cold. It never reached the melt, so there is no tip to
+        form: the unload pulls it out of the gears and blasts it home."""
         owner = self.owner
-        owner._cal_data  = {'path': path}
-        owner._cal_state = 'thg_unload_%d' % path
-        self._prompt(
-            gcmd,
-            "%s Unload this path so the roll can move to the next one?" % lead,
-            "SA_RESPOND VALUE=unload",
-            "SA_RESPOND VALUE=keep",
-            detail="The nozzle is already cooling. Unloading now forms a tip "
-                   "and parks the filament at the gate.",
-            choices=[("UNLOAD IT", "unload", "primary"),
-                     ("LEAVE IT LOADED", "keep", "secondary")])
-
-    def _thg_unload_respond(self, gcmd, path, value):
-        owner = self.owner
-        v = str(value).strip().lower()
-        self._clear()
-        if v == 'unload':
-            gcmd.respond_info("SA CAL: Unloading path %d..." % path)
+        if (owner._extruder_sensor_active(path)
+                and not owner._toolhead_sensor_active(path)):
+            owner.path_states[path] = owner.STATE_UNKNOWN
+            owner._suppress_unload_prompt = True
             try:
-                owner.gcode.run_script_from_command("SA_UNLOAD TOOL=%d" % path)
-            except Exception:
-                logging.exception("SA CAL: unload after SA_CALIBRATE_TOOLHEAD failed")
-                gcmd.respond_info(
-                    "SA CAL: That unload did not complete — see above.")
+                owner.sequences.do_unload(gcmd, path)
+            finally:
+                owner._suppress_unload_prompt = False
+        else:
+            owner.motion.servo_disengage()
+
+    @staticmethod
+    def _was(lst, path):
+        """A path's stored value, 0.0 when there is none."""
+        try:
+            return float(lst[path] or 0.0)
+        except (IndexError, TypeError, ValueError):
+            return 0.0
+
+    def _thg_respond(self, gcmd, state, value):
+        owner = self.owner
+        path  = int(state.rsplit('_', 1)[-1])
+        d     = owner._cal_data
+        if not state.startswith('thg_save_'):
+            self._clear()
             return
+        if self._yes(value):
+            a, c = float(d['a']), float(d['c'])
+            self._save_variables({
+                'sensor_to_toolhead_%d' % path: round(c, 2),
+                'sensor_to_gear_%d'     % path: round(a, 2),
+            })
+            owner._sensor_to_toolhead[path] = c
+            owner._sensor_to_gear[path]     = a
+            gcmd.respond_info(
+                "SA CAL: Toolhead geometry for T%d saved — used from the "
+                "next load, no restart needed." % path)
+        else:
+            gcmd.respond_info(
+                "SA CAL: Not saved. T%d keeps its earlier toolhead "
+                "measurements." % path)
+        self._clear()
         self._offer_next_path(
             gcmd, path,
             "SA_CALIBRATE_TOOLHEAD TOOL=%d", "MEASURE TOOLHEAD")

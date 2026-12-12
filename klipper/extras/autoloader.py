@@ -1590,10 +1590,10 @@ class Autoloader:
     #   \________________[c]________________/
     #
     #   c = sensor_to_toolhead   measured: fine sync feed between the sensors
-    #   b = toolhead_to_nozzle   measured: extrude until the operator sees
-    #                            plastic. A loaded nozzle holds plastic from
-    #                            the melt zone down, so this ends at the melt,
-    #                            short of the tip: the filament's end in use.
+    #   b = toolhead_to_nozzle   measured by the toolhead sensor test: fed
+    #                            by hand, cold, until it stops at the bottom
+    #                            of the hotend, then counted back by the
+    #                            extruder until the toolhead sensor clears.
     #                            The saved name says nozzle and stays, so
     #                            variables.cfg files already written still
     #                            load.
@@ -1685,7 +1685,8 @@ class Autoloader:
                         % volume)
 
     def th_measured(self, path):
-        """True when SA_CALIBRATE_TOOLHEAD has measured all three on this path."""
+        """True when all three are measured on this path: a and c by
+        SA_CALIBRATE_TOOLHEAD, b by SA_TEST_TOOLHEAD_SENSORS."""
         return (self.th_sensor_to_toolhead(path) > 0
                 and self.th_sensor_to_gear(path) > 0
                 and (path < len(self._toolhead_to_nozzle)
@@ -2609,7 +2610,9 @@ class Autoloader:
              "Guided Bowden tube length calibration. TOOL=N"),
             ('SA_CALIBRATE_TOOLHEAD',
              self._cmd_calibrate_toolhead,
-             "Measure toolhead geometry with the encoder. TOOL=N"),
+             "Measure, cold, the extruder sensor to the gears and to the "
+             "toolhead sensor with the encoder, then park the filament at the "
+             "gate. TOOL=N"),
             ('SA_PURGE_TAIL',
              self._cmd_purge_tail,
              "Push a run-out roll's tail out through the nozzle until the "
@@ -2677,7 +2680,9 @@ class Autoloader:
             ('SA_TEST_TOOLHEAD_SENSORS',
              self._cmd_test_toolhead_sensors,
              "Prove a toolhead's extruder and toolhead sensors by hand, "
-             "Bowden off. [TOOL=N]"),
+             "Bowden off, then measure the toolhead sensor to the melt: "
+             "filament fed down until it stops, counted back by the "
+             "extruder. [TOOL=N]"),
             ('SA_SENSOR_POLL',
              self._cmd_sensor_poll,
              "Internal: one read during a sensor test."),
