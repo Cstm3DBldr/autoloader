@@ -1675,7 +1675,8 @@ class SACalibration:
              'ask': "Push a scrap of filament into the toolhead inlet until it "
                     "reaches the extruder gears."},
             {'want': {'toolhead': True},
-             'ask': "Now turn the extruder knob to feed it past the gears."},
+             'ask': "Now turn the extruder knob to feed it past the gears. "
+                    "Its motor is off, so the knob turns."},
             {'want': {'extruder': False, 'toolhead': False},
              'ask': "Now pull the filament back out."},
         ]
@@ -1710,6 +1711,10 @@ class SACalibration:
         owner.gcode.run_script_from_command(
             "G1 X%.1f Y%.1f Z%.1f F6000" % (x, y, z))
         owner.gcode.run_script_from_command("M400")
+        # The test asks for the extruder's knob to be turned by hand. Straight
+        # after an unload its motor is still on and holds the knob: seen on
+        # T5, 2026-12-12.
+        self._melt_release(path)
 
     def _sen_advance(self, gcmd):
         """Move to the next stage, which may be another question."""

@@ -159,6 +159,23 @@ for stuck in (False, True):
     check("to the gate, stuck=%s" % stuck, cal._thg_to_gate(None, 0),
           not stuck)
 
+# The test's toolchange leaves the extruder motor off, so its knob turns
+# when the next stages ask for it. After an unload it was still holding.
+said = []
+owner = types.SimpleNamespace(
+    load_park_z=50.0, _extruder_names=["extruder"],
+    reactor=types.SimpleNamespace(monotonic=lambda: 0.),
+    gcode=types.SimpleNamespace(run_script_from_command=said.append),
+    printer=types.SimpleNamespace(lookup_object=lambda n: types.SimpleNamespace(
+        get_status=lambda t: {'homed_axes': 'xyz',
+                              'axis_maximum': [350., 350., 340.]})))
+cal = object.__new__(sa_calibration.SACalibration)
+cal.owner = owner
+cal._sen_action(types.SimpleNamespace(respond_info=lambda m: None),
+                'toolchange', 0)
+check("toolchange: motor off last", said[-1],
+      "SET_STEPPER_ENABLE STEPPER=extruder ENABLE=0")
+
 if failures:
     print("\n".join("FAIL  " + f for f in failures))
     sys.exit(1)
