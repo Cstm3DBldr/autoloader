@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-# Build docs/COMMANDS.md, docs/CONFIGURATION.md and INSTALL.md's version table
+# Build docs/COMMANDS.md, docs/CONFIGURATION.md, INSTALL.md's version table,
+# SETUP.md's calibration steps and the wiring diagrams in docs/images/
 #
 # Commands come from their registered descriptions and macros.cfg; settings
-# from parameters.cfg. --check exits 1 if a page is stale (check_drift.py runs it).
+# from parameters.cfg; the calibration steps from _GUIDE; the wiring from each
+# board's pin map. --check exits 1 if a page is stale (check_drift.py runs it).
 import os
 import re
 import sys
@@ -250,9 +252,245 @@ def install_md():
     return s[:a + len(V_START)] + NL + versions_table() + NL + s[b:]
 
 
+
+# setup guide: the calibration steps, from _GUIDE
+
+G_START, G_END = "<!-- guide:start -->", "<!-- guide:end -->"
+
+
+def guide():
+    """_GUIDE from sa_calibration.py, read without importing Klipper."""
+    import ast
+    tree = ast.parse(read("klipper/extras/sa_calibration.py"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(
+                getattr(t, "id", None) == "_GUIDE" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise SystemExit("gen_docs: _GUIDE not found in sa_calibration.py")
+
+
+def guide_shots(n):
+    """Step n's screenshots, relative to docs/: (touchscreen, Mainsail dialog).
+    scripts/shoot_guide.py takes them; check_drift.py says when one is missing."""
+    return ("images/guide/ks_step_%02d.png" % n,
+            "images/guide/ms_dialog_step_%02d.png" % n)
+
+
+def guide_md():
+    """Every guide page, in order: what it does, its buttons, both screens."""
+    L = []
+    for n, p in enumerate(guide(), 1):
+        L += ["### Step %d: %s" % (n, p["title"]), "", p["hint"], ""]
+        do = ["**%s** runs `%s`." % (label, gcode) for label, gcode in p["buttons"] or ()]
+        if p["grid"]:
+            cmd = p["grid"][2]
+            if cmd == "load_test":
+                do.append("A button for each path loads it when it is parked "
+                          "(`SA_LOAD TOOL=n`) and unloads it when it is loaded "
+                          "(`SA_UNLOAD TOOL=n`).")
+            else:
+                do.append("A button for each path runs `%s`, where n is the path."
+                          % cmd.replace("{t}", "n"))
+        L += ["- " + d for d in do] + ([""] if do else [])
+        imgs = []
+        for rel, alt, width in zip(guide_shots(n),
+                                   ("Step %d on the touchscreen" % n,
+                                    "Step %d as a Mainsail dialog" % n),
+                                   (480, 280)):
+            if os.path.exists(os.path.join(ROOT, "docs", rel)):
+                imgs.append('<img src="%s" width="%d" alt="%s">' % (rel, width, alt))
+        if imgs:
+            L += [" ".join(imgs), ""]
+        L += ["**What to expect**", ""] + ["- " + e for e in p["expect"]] + [""]
+        L += ["**If it goes wrong**", ""] + ["- " + w for w in p["warn"]] + [""]
+    return NL.join(L).rstrip(NL)
+
+
+def setup_md():
+    """docs/SETUP.md with its calibration steps regenerated in place."""
+    s = read("docs/SETUP.md")
+    a, b = s.find(G_START), s.find(G_END)
+    if a < 0 or b < a:
+        return s
+    return s[:a + len(G_START)] + NL + guide_md() + NL + s[b:]
+
+
+# wiring diagrams, from each board's pin map
+
+# What is printed on each board, from its pinout sheet in References/. The
+# Kconfig pin map says which pin does what; this says which connector that
+# pin is on. A board with no entry here gets no diagram.
+CONNECTORS = {
+    "mmb_2_0": {
+        # STEP, DIR, EN, CS, DIAG
+        "motor": {"M1": ("PD4", "PD3", "PD5", "PB5", "PB9"),
+                  "M2": ("PC9", "PC8", "PD2", "PB4", "PB8"),
+                  "M3": ("PC15", "PC11", "PC10", "PB3", "PB7"),
+                  "M4": ("PC13", "PC12", "PC14", "PD6", "PB6")},
+        "stop": {"STOP1": "PA15", "STOP2": "PA10", "STOP3": "PD9", "STOP4": "PD8"},
+        "pwm": {"MOT1": "PA1", "MOT2": "PA0"},
+        # The 2x7 header, left to right as printed.
+        "header": (("3.3V", "PC7", "PA9", "PB12", "PB10", "PB1", "PC5"),
+                   ("GND", "PC6", "PA8", "PB11", "PB2", "PB0", "PC4")),
+    },
+}
+
+
+def kconfig_defaults(rel):
+    """The first quoted default of every config in a Kconfig file."""
+    out, name = {}, None
+    for line in read(rel).split(NL):
+        m = re.match(r"^config\s+(\w+)", line)
+        if m:
+            name = m.group(1)
+            continue
+        m = re.match(r'^\s+default\s+"([^"]*)"', line)
+        if m and name and name not in out:
+            out[name] = m.group(1)
+    return out
+
+
+def esc(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def wiring_svg(board):
+    """docs/images/wiring_<board>.svg: every autoloader wire, by connector."""
+    k = kconfig_defaults("installer/boards/Kconfig.%s" % board)
+    top = kconfig_defaults("installer/Kconfig")
+    c = CONNECTORS[board]
+
+    def motor(role):
+        want = tuple(k["PIN_%s_%s" % (role, x)] for x in ("STEP", "DIR", "ENABLE", "CS", "DIAG"))
+        for name, pins in c["motor"].items():
+            if pins == want:
+                return name
+        raise SystemExit("gen_docs: the %s motor's pins %s are not one connector on %s"
+                         % (role.lower(), want, board))
+
+    def single(kind, pin):
+        for name, p in c[kind].items():
+            if p == pin:
+                return name
+        raise SystemExit("gen_docs: %s is not a %s connector on %s" % (pin, kind, board))
+
+    enc, ent = k["PINS_ENCODER"].split(","), k["PINS_ENTRY"].split(",")
+    hdr_top, hdr_bot = c["header"]
+    for pins, row, what in ((enc, hdr_top, "encoder"), (ent, hdr_bot, "entry sensor")):
+        for p in pins:
+            if p not in row:
+                raise SystemExit("gen_docs: %s pin %s is not on that row of the header" % (what, p))
+    sel, drv = motor("SELECTOR"), motor("DRIVE")
+    stop = single("stop", k["PIN_SELECTOR_STOP"])
+    servo = single("pwm", k["PIN_SERVO"])
+    ext_pin, th_pin = top["EXTRUDER_SENSOR_PIN"], top["TOOLHEAD_SENSOR_PIN"]
+
+    W, H = 1000, 860
+    BLUE, GREEN, ORANGE, RED, INK, MUTED, LINE = (
+        "#2563eb", "#16a34a", "#d97706", "#dc2626", "#111827", "#4b5563", "#9ca3af")
+    o = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" '
+         'font-family="Helvetica, Arial, sans-serif">' % (W, H, W, H),
+         '<rect width="%d" height="%d" rx="12" fill="#ffffff"/>' % (W, H)]
+
+    def text(x, y, s, size=14, color=INK, weight="normal", anchor="start"):
+        o.append('<text x="%d" y="%d" font-size="%d" fill="%s" font-weight="%s" '
+                 'text-anchor="%s">%s</text>' % (x, y, size, color, weight, anchor, esc(s)))
+
+    def box(x, y, w, h, fill="#f3f4f6", stroke=LINE):
+        o.append('<rect x="%d" y="%d" width="%d" height="%d" rx="6" fill="%s" stroke="%s"/>'
+                 % (x, y, w, h, fill, stroke))
+
+    def wire(x1, x2, y, color, label):
+        o.append('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="3"/>'
+                 % (x1, y, x2, y, color))
+        text((x1 + x2) // 2, y - 7, label, 12, MUTED, anchor="middle")
+
+    text(30, 42, "Autoloader wiring: %s" % k["BOARD_NAME"], 24, weight="bold")
+    text(30, 66, "Generated from installer/boards/Kconfig.%s, the pins the installer "
+                 "writes for this board." % board, 13, MUTED)
+
+    # The board, with its connectors on the edges.
+    BX, BY, BW, BH = 280, 96, 290, 560
+    box(BX, BY, BW, BH, "#eef2ff", "#6366f1")
+    text(BX + BW // 2, BY + 28, k["BOARD_NAME"], 16, weight="bold", anchor="middle")
+    text(BX + BW // 2, BY + 48, "the autoloader board", 13, MUTED, anchor="middle")
+
+    # Power and CAN come in on the left.
+    y = 172
+    box(30, y - 46, 210, 92)
+    text(42, y - 22, "From the printer", 15, weight="bold")
+    text(42, y, "24 V and GND", 13)
+    text(42, y + 20, "CAN-H and CAN-L, 1 Mbit/s,", 13)
+    text(42, y + 38, "the same as the rest of the bus", 13)
+    box(BX, y - 18, 120, 36, "#ffffff")
+    text(BX + 10, y + 5, "CAN in (PD0/PD1)", 12)
+    wire(240, BX, y, RED, "")
+
+    # Motors, endstop and servo go out on the right.
+    DX, DW = 720, 250
+    rows = [
+        (230, BLUE, "%s + EZ5160 Pro" % sel, "4-wire motor cable", "Selector motor",
+         "carries the drive gear along the lanes"),
+        (310, BLUE, "%s + EZ5160 Pro" % drv, "4-wire motor cable", "Drive motor",
+         "the one drive gear every lane shares"),
+        (390, GREEN, "%s (%s)" % (stop, k["PIN_SELECTOR_STOP"]), "%s + GND" % k["PIN_SELECTOR_STOP"],
+         "Selector endstop", "a switch at the lane-0 end of the rail"),
+        (470, ORANGE, "%s (%s)" % (servo, k["PIN_SERVO"]), "%s · GND · 5 V" % k["PIN_SERVO"],
+         "Engage servo", "presses the drive gear onto a lane"),
+    ]
+    for y, color, conn, label, dev, note in rows:
+        box(BX + BW - 150, y - 18, 150, 36, "#ffffff")
+        text(BX + BW - 140, y + 5, conn, 12)
+        wire(BX + BW, DX, y, color, label)
+        box(DX, y - 30, DW, 60)
+        text(DX + 12, y - 6, dev, 15, weight="bold")
+        text(DX + 12, y + 16, note, 12, MUTED)
+
+    # The 2x7 header: encoders on one row, entry sensors on the other.
+    HX, HY, CW, CH = BX + 12, 560, 39, 28
+    text(BX + BW // 2, HY - 30, "2x7 header", 13, weight="bold", anchor="middle")
+    for i in range(7):
+        text(HX + i * CW + CW // 2, HY - 8, "" if i == 0 else "T%d" % (i - 1), 12, MUTED,
+             anchor="middle")
+        for r, (row, fill) in enumerate(((hdr_top, "#dbeafe"), (hdr_bot, "#dcfce7"))):
+            f = "#e5e7eb" if i == 0 else fill
+            box(HX + i * CW, HY + r * CH, CW - 2, CH - 2, f)
+            text(HX + i * CW + CW // 2 - 1, HY + r * CH + 18, row[i], 11, anchor="middle")
+    text(BX + BW // 2, HY + 2 * CH + 20, "top row: encoders · bottom row: entry sensors",
+         12, MUTED, anchor="middle")
+
+    # One line per lane, beside the header.
+    LY = 540
+    box(DX, LY - 26, DW, 36 + 22 * len(enc))
+    text(DX + 12, LY - 4, "Each lane", 15, weight="bold")
+    wire(BX + BW, DX, LY + 40, GREEN, "signal pins")
+    for i, (e, s) in enumerate(zip(enc, ent)):
+        text(DX + 12, LY + 20 + i * 22, "T%d   encoder %s · entry sensor %s" % (i, e, s), 13)
+
+    # Each toolhead board.
+    TY = 700
+    box(30, TY, DX + DW - 30, 64)
+    text(42, TY + 24, "On each toolhead board", 15, weight="bold")
+    text(42, TY + 46, "Extruder sensor, before the extruder gears: %s + GND.   "
+                      "Toolhead sensor, after the gears: %s + GND." % (ext_pin, th_pin), 13)
+
+    text(30, TY + 104, "Pull-up (^) and invert (!) are set in hardware.cfg, not by wiring. "
+                       "This board's entry sensors read high when empty,", 12, MUTED)
+    text(30, TY + 122, "so the installer writes %s for them. Calibration step 2 finds which "
+                       "way round the selector endstop reads." % k["ENTRY_SENSOR_POLARITY"],
+         12, MUTED)
+    o.append("</svg>")
+    return NL.join(o) + NL
+
+
+def wiring_targets():
+    return {"docs/images/wiring_%s.svg" % b: wiring_svg(b) for b in sorted(CONNECTORS)}
+
+
 def main(argv):
     targets = {"docs/COMMANDS.md": commands_md(), "docs/CONFIGURATION.md": configuration_md(),
-               "docs/INSTALL.md": install_md()}
+               "docs/INSTALL.md": install_md(), "docs/SETUP.md": setup_md()}
+    targets.update(wiring_targets())
     stale = []
     for rel, text in targets.items():
         path = os.path.join(ROOT, rel)

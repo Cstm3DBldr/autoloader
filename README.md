@@ -1,6 +1,6 @@
 # Autoloader
 
-**[Install guide](docs/INSTALL.md)** · [Commands](docs/COMMANDS.md) · [Configuration](docs/CONFIGURATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+**[Setup guide](docs/SETUP.md)** · [Install](docs/INSTALL.md) · [Commands](docs/COMMANDS.md) · [Configuration](docs/CONFIGURATION.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 Automatic filament loading and unloading for Klipper toolchangers such as the
 StealthChanger. One filament path per toolhead: when a roll runs out, or you
@@ -56,7 +56,9 @@ git clone https://github.com/Cstm3DBldr/autoloader.git ~/autoloader
 ```
 
 Then follow the calibration guide: **Autoloader, Calibration** on the
-touchscreen, or the `AUTOLOADER_GUIDE` macro in Mainsail or Fluidd.
+touchscreen, or the `AUTOLOADER_GUIDE` macro in Mainsail or Fluidd. The
+[setup guide](docs/SETUP.md) has the whole route, from wiring and flashing the
+board to the first load, with every calibration step on both screens.
 
 To remove it again:
 

@@ -144,7 +144,8 @@ except `enable_addons`, which goes where KlipperScreen reads it:
    or Fluidd: run the `AUTOLOADER_GUIDE` macro, and each page shows as a
    dialog. With the Mainsail panel installed, its **Calibration Guide** button
    opens it there. The guide walks every step in order, and every screen
-   follows it.
+   follows it. [The setup guide](SETUP.md#5-calibrate) shows every step on
+   both screens.
 
    ![Calibration guide](images/ks_guide.png)
 

@@ -207,7 +207,7 @@ def check_generated_docs():
     r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "gen_docs.py"), "--check"],
                        capture_output=True, text=True)
     problems = [ln for ln in r.stdout.splitlines() if ln.strip()] if r.returncode else []
-    report("docs/COMMANDS.md and docs/CONFIGURATION.md are current", problems,
+    report("the generated docs and wiring diagrams are current", problems,
            "run python3 scripts/gen_docs.py and commit the result")
 
 
@@ -227,6 +227,25 @@ def check_settable():
            "Autoloader.SETTABLE and _PARAMS in KlipperScreen/panels/sa_config.py")
 
 
+# 8. every guide step has its screenshots in docs/SETUP.md
+# A picture cannot be compared with the code, but a missing one can be found:
+# a step added to _GUIDE shows up here until someone photographs it.
+def check_guide_shots():
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import gen_docs
+    total = len(gen_docs.guide())
+    want = set()
+    for n in range(1, total + 1):
+        want.update(gen_docs.guide_shots(n))
+    shots = os.path.join(ROOT, "docs", "images", "guide")
+    have = {"images/guide/" + f for f in os.listdir(shots)} if os.path.isdir(shots) else set()
+    problems = ["missing: docs/%s" % f for f in sorted(want - have)]
+    problems += ["for no step: docs/%s" % f for f in sorted(have - want)]
+    report("every calibration guide step has its two screenshots", problems,
+           "SA_HOST=<printer> python3 scripts/shoot_guide.py, on a PC (see its "
+           "header), then python3 scripts/gen_docs.py")
+
+
 check_commands()
 check_guide_numbering()
 check_parameters()
@@ -234,6 +253,7 @@ check_extras()
 check_kconfig()
 check_generated_docs()
 check_settable()
+check_guide_shots()
 
 print()
 if failures:

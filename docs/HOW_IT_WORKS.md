@@ -405,6 +405,8 @@ SA_SET_STATE TOOL=2 STATE=loaded
 each with its live value, what to expect and what to check when it
 misbehaves, are defined once in `_GUIDE` in `klipper/extras/sa_calibration.py`.
 Every screen renders that definition, so this page does not repeat it.
+[The setup guide](SETUP.md#5-calibrate) shows every step, generated from the
+same definition, with pictures of both screens.
 
 Open the guide from:
 

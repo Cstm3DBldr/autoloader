@@ -75,9 +75,9 @@ simplify it for one path per toolhead.
 | `KlipperScreen/` | Touchscreen panels (`panels/`), their shared modules (`sa_*.py`), the startup add-on (`addons/`) and the menu file |
 | `web/mainsail-plugin/` | The Mainsail panel, loaded at runtime as a plugin. Its README says which Mainsail it needs; stock Mainsail and Fluidd show the guide as dialogs instead |
 | `filaments/brands/*.cfg` | Filament profiles, one file per brand |
-| `scripts/` | Drift and docs checks, `verify.sh`, restart helpers, the Mainsail plugin and KlipperScreen hook helpers |
+| `scripts/` | Drift and docs checks, `verify.sh`, restart helpers, the Mainsail plugin and KlipperScreen hook helpers, and `shoot_guide.py`, which photographs every guide page on both screens for `docs/SETUP.md` (runs on a PC) |
 | `tests/` | Tests that run without a printer, and `install_sandbox.sh`, which runs on one and changes nothing on it |
-| `docs/` | User documentation, and how it works inside: `HOW_IT_WORKS.md`, `RECOVERY.md`. Planned work is in [ROADMAP.md](ROADMAP.md) |
+| `docs/` | User documentation: `SETUP.md` is the whole route from parts to the first load, and how it works inside is in `HOW_IT_WORKS.md` and `RECOVERY.md`. Planned work is in [ROADMAP.md](ROADMAP.md) |
 | `References/hardware_pinouts/` | Board pinout images. Never copied to a printer |
 
 ## Where each file goes on a printer
@@ -152,8 +152,11 @@ hand, months later.
 
 Generated, never edited by hand (run `python3 scripts/gen_docs.py`):
 `docs/COMMANDS.md` from the command descriptions and `macros.cfg`,
-`docs/CONFIGURATION.md` from `parameters.cfg`, and the version table in
-`docs/INSTALL.md` from `installer/confirmed_versions.env`. A command's
+`docs/CONFIGURATION.md` from `parameters.cfg`, the version table in
+`docs/INSTALL.md` from `installer/confirmed_versions.env`, the calibration
+steps in `docs/SETUP.md` from `_GUIDE`, and `docs/images/wiring_<board>.svg`
+from each board's pin map in `installer/boards/` (plus `CONNECTORS` in
+`gen_docs.py`, which says which printed connector each pin is on). A command's
 description is its documentation, so write it for the person reading the
 reference.
 
@@ -166,8 +169,9 @@ reference.
 | parameters | every setting in `parameters.cfg` against what the code reads |
 | extras | every `klipper/extras/*.py` is linked by `install.sh` and named in this file |
 | installer | every Kconfig question changes something |
-| generated docs | the generated pages are current |
+| generated docs | the generated pages and wiring diagrams are current |
 | CONFIG page | the touchscreen CONFIG page offers exactly what `SA_SET_CONFIG` accepts |
+| guide screenshots | every `_GUIDE` step has its touchscreen and Mainsail picture in `docs/images/guide/`. It cannot tell a stale picture from a current one: re-take a page's pictures with `scripts/shoot_guide.py` when you change it |
 
 **Known pairs nothing checks.** Change both halves:
 
@@ -433,7 +437,8 @@ leave room for three or four lines. The guide page explains; the prompt asks.
 The calibration guide is the sequence. `_GUIDE` in `sa_calibration.py` holds
 every step in order, with its live value, what to expect and what to check, and
 every UI renders exactly that. To change the order, change `_GUIDE`; nothing
-else describes it, so do not write the step list anywhere else.
+else describes it, so do not write the step list anywhere else. The steps in
+`docs/SETUP.md` are generated from it.
 
 Calibrations run as a non-blocking state machine:
 

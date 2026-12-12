@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" width="1000" height="330" font-family="Helvetica, Arial, sans-serif">
+<!-- One lane, roll to nozzle, and where each calibrated distance sits.
+     The names are the per-path values in variables.cfg (_0 for path 0, and so on). -->
+<rect width="1000" height="330" rx="12" fill="#ffffff"/>
+<text x="30" y="40" font-size="22" fill="#111827" font-weight="bold">One lane, from the roll to the nozzle</text>
+
+<!-- the filament -->
+<line x1="78" y1="190" x2="440" y2="190" stroke="#9ca3af" stroke-width="3"/>
+<path d="M 440 190 C 465 160, 490 220, 520 190 S 575 160, 600 190 S 640 220, 660 190" fill="none" stroke="#9ca3af" stroke-width="3"/>
+<line x1="660" y1="190" x2="935" y2="190" stroke="#9ca3af" stroke-width="3"/>
+
+<!-- at the autoloader -->
+<circle cx="60" cy="190" r="34" fill="#f3f4f6" stroke="#6b7280" stroke-width="2"/>
+<circle cx="60" cy="190" r="10" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+<text x="60" y="250" font-size="13" fill="#111827" text-anchor="middle">Roll</text>
+
+<rect x="130" y="172" width="44" height="36" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+<text x="152" y="250" font-size="13" fill="#111827" text-anchor="middle">Entry</text>
+<text x="152" y="266" font-size="13" fill="#111827" text-anchor="middle">sensor</text>
+
+<circle cx="250" cy="174" r="16" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+<rect x="232" y="196" width="36" height="12" rx="3" fill="#fde68a" stroke="#d97706" stroke-width="2"/>
+<text x="250" y="250" font-size="13" fill="#111827" text-anchor="middle">Drive gear</text>
+<text x="250" y="266" font-size="12" fill="#4b5563" text-anchor="middle">on the selector,</text>
+<text x="250" y="281" font-size="12" fill="#4b5563" text-anchor="middle">pressed on by the servo</text>
+
+<rect x="362" y="172" width="44" height="36" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+<text x="384" y="250" font-size="13" fill="#111827" text-anchor="middle">Encoder</text>
+<text x="384" y="266" font-size="12" fill="#4b5563" text-anchor="middle">this lane only</text>
+
+<text x="550" y="250" font-size="13" fill="#111827" text-anchor="middle">Bowden tube</text>
+<rect x="30" y="292" width="390" height="2" fill="#d1d5db"/>
+<text x="225" y="314" font-size="12" fill="#4b5563" text-anchor="middle">At the autoloader</text>
+
+<!-- at the toolhead -->
+<rect x="680" y="172" width="44" height="36" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+<text x="702" y="250" font-size="13" fill="#111827" text-anchor="middle">Extruder</text>
+<text x="702" y="266" font-size="13" fill="#111827" text-anchor="middle">sensor</text>
+
+<circle cx="770" cy="176" r="13" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+<circle cx="770" cy="204" r="13" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+<text x="770" y="250" font-size="13" fill="#111827" text-anchor="middle">Extruder</text>
+<text x="770" y="266" font-size="13" fill="#111827" text-anchor="middle">gears</text>
+
+<rect x="818" y="172" width="44" height="36" rx="5" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+<text x="840" y="250" font-size="13" fill="#111827" text-anchor="middle">Toolhead</text>
+<text x="840" y="266" font-size="13" fill="#111827" text-anchor="middle">sensor</text>
+
+<path d="M 900 168 L 950 168 L 950 200 L 932 222 L 918 222 L 900 200 Z" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="925" y="250" font-size="13" fill="#111827" text-anchor="middle">Hotend</text>
+<rect x="670" y="292" width="300" height="2" fill="#d1d5db"/>
+<text x="820" y="314" font-size="12" fill="#4b5563" text-anchor="middle">At the toolhead</text>
+
+<!-- the calibrated distances -->
+<g font-size="12" fill="#111827" text-anchor="middle">
+  <line x1="250" y1="78" x2="702" y2="78" stroke="#6366f1" stroke-width="2"/>
+  <line x1="250" y1="70" x2="250" y2="86" stroke="#6366f1" stroke-width="2"/>
+  <line x1="702" y1="70" x2="702" y2="86" stroke="#6366f1" stroke-width="2"/>
+  <text x="476" y="70">bowden_length (step 11)</text>
+
+  <line x1="702" y1="110" x2="770" y2="110" stroke="#6366f1" stroke-width="2"/>
+  <line x1="702" y1="102" x2="702" y2="118" stroke="#6366f1" stroke-width="2"/>
+  <line x1="770" y1="102" x2="770" y2="118" stroke="#6366f1" stroke-width="2"/>
+  <text x="680" y="105" text-anchor="end">sensor_to_gear (step 12)</text>
+
+  <line x1="702" y1="138" x2="840" y2="138" stroke="#6366f1" stroke-width="2"/>
+  <line x1="702" y1="130" x2="702" y2="146" stroke="#6366f1" stroke-width="2"/>
+  <line x1="840" y1="130" x2="840" y2="146" stroke="#6366f1" stroke-width="2"/>
+  <text x="680" y="142" text-anchor="end">sensor_to_toolhead (step 12)</text>
+
+  <line x1="840" y1="110" x2="925" y2="110" stroke="#6366f1" stroke-width="2"/>
+  <line x1="840" y1="102" x2="840" y2="118" stroke="#6366f1" stroke-width="2"/>
+  <line x1="925" y1="102" x2="925" y2="118" stroke="#6366f1" stroke-width="2"/>
+  <text x="884" y="96">toolhead_to_nozzle</text>
+  <text x="884" y="82" fill="#4b5563">(step 10, MEASURE)</text>
+</g>
+</svg>

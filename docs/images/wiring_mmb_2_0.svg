@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 860" width="1000" height="860" font-family="Helvetica, Arial, sans-serif">
+<rect width="1000" height="860" rx="12" fill="#ffffff"/>
+<text x="30" y="42" font-size="24" fill="#111827" font-weight="bold" text-anchor="start">Autoloader wiring: BTT MMB CAN v2.0</text>
+<text x="30" y="66" font-size="13" fill="#4b5563" font-weight="normal" text-anchor="start">Generated from installer/boards/Kconfig.mmb_2_0, the pins the installer writes for this board.</text>
+<rect x="280" y="96" width="290" height="560" rx="6" fill="#eef2ff" stroke="#6366f1"/>
+<text x="425" y="124" font-size="16" fill="#111827" font-weight="bold" text-anchor="middle">BTT MMB CAN v2.0</text>
+<text x="425" y="144" font-size="13" fill="#4b5563" font-weight="normal" text-anchor="middle">the autoloader board</text>
+<rect x="30" y="126" width="210" height="92" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="42" y="150" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">From the printer</text>
+<text x="42" y="172" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">24 V and GND</text>
+<text x="42" y="192" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">CAN-H and CAN-L, 1 Mbit/s,</text>
+<text x="42" y="210" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">the same as the rest of the bus</text>
+<rect x="280" y="154" width="120" height="36" rx="6" fill="#ffffff" stroke="#9ca3af"/>
+<text x="290" y="177" font-size="12" fill="#111827" font-weight="normal" text-anchor="start">CAN in (PD0/PD1)</text>
+<line x1="240" y1="172" x2="280" y2="172" stroke="#dc2626" stroke-width="3"/>
+<text x="260" y="165" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle"></text>
+<rect x="420" y="212" width="150" height="36" rx="6" fill="#ffffff" stroke="#9ca3af"/>
+<text x="430" y="235" font-size="12" fill="#111827" font-weight="normal" text-anchor="start">M1 + EZ5160 Pro</text>
+<line x1="570" y1="230" x2="720" y2="230" stroke="#2563eb" stroke-width="3"/>
+<text x="645" y="223" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">4-wire motor cable</text>
+<rect x="720" y="200" width="250" height="60" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="732" y="224" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">Selector motor</text>
+<text x="732" y="246" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">carries the drive gear along the lanes</text>
+<rect x="420" y="292" width="150" height="36" rx="6" fill="#ffffff" stroke="#9ca3af"/>
+<text x="430" y="315" font-size="12" fill="#111827" font-weight="normal" text-anchor="start">M3 + EZ5160 Pro</text>
+<line x1="570" y1="310" x2="720" y2="310" stroke="#2563eb" stroke-width="3"/>
+<text x="645" y="303" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">4-wire motor cable</text>
+<rect x="720" y="280" width="250" height="60" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="732" y="304" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">Drive motor</text>
+<text x="732" y="326" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">the one drive gear every lane shares</text>
+<rect x="420" y="372" width="150" height="36" rx="6" fill="#ffffff" stroke="#9ca3af"/>
+<text x="430" y="395" font-size="12" fill="#111827" font-weight="normal" text-anchor="start">STOP1 (PA15)</text>
+<line x1="570" y1="390" x2="720" y2="390" stroke="#16a34a" stroke-width="3"/>
+<text x="645" y="383" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">PA15 + GND</text>
+<rect x="720" y="360" width="250" height="60" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="732" y="384" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">Selector endstop</text>
+<text x="732" y="406" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">a switch at the lane-0 end of the rail</text>
+<rect x="420" y="452" width="150" height="36" rx="6" fill="#ffffff" stroke="#9ca3af"/>
+<text x="430" y="475" font-size="12" fill="#111827" font-weight="normal" text-anchor="start">MOT1 (PA1)</text>
+<line x1="570" y1="470" x2="720" y2="470" stroke="#d97706" stroke-width="3"/>
+<text x="645" y="463" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">PA1 · GND · 5 V</text>
+<rect x="720" y="440" width="250" height="60" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="732" y="464" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">Engage servo</text>
+<text x="732" y="486" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">presses the drive gear onto a lane</text>
+<text x="425" y="530" font-size="13" fill="#111827" font-weight="bold" text-anchor="middle">2x7 header</text>
+<text x="311" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle"></text>
+<rect x="292" y="560" width="37" height="26" rx="6" fill="#e5e7eb" stroke="#9ca3af"/>
+<text x="310" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">3.3V</text>
+<rect x="292" y="588" width="37" height="26" rx="6" fill="#e5e7eb" stroke="#9ca3af"/>
+<text x="310" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">GND</text>
+<text x="350" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">T0</text>
+<rect x="331" y="560" width="37" height="26" rx="6" fill="#dbeafe" stroke="#9ca3af"/>
+<text x="349" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PC7</text>
+<rect x="331" y="588" width="37" height="26" rx="6" fill="#dcfce7" stroke="#9ca3af"/>
+<text x="349" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PC6</text>
+<text x="389" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">T1</text>
+<rect x="370" y="560" width="37" height="26" rx="6" fill="#dbeafe" stroke="#9ca3af"/>
+<text x="388" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PA9</text>
+<rect x="370" y="588" width="37" height="26" rx="6" fill="#dcfce7" stroke="#9ca3af"/>
+<text x="388" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PA8</text>
+<text x="428" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">T2</text>
+<rect x="409" y="560" width="37" height="26" rx="6" fill="#dbeafe" stroke="#9ca3af"/>
+<text x="427" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PB12</text>
+<rect x="409" y="588" width="37" height="26" rx="6" fill="#dcfce7" stroke="#9ca3af"/>
+<text x="427" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PB11</text>
+<text x="467" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">T3</text>
+<rect x="448" y="560" width="37" height="26" rx="6" fill="#dbeafe" stroke="#9ca3af"/>
+<text x="466" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PB10</text>
+<rect x="448" y="588" width="37" height="26" rx="6" fill="#dcfce7" stroke="#9ca3af"/>
+<text x="466" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PB2</text>
+<text x="506" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">T4</text>
+<rect x="487" y="560" width="37" height="26" rx="6" fill="#dbeafe" stroke="#9ca3af"/>
+<text x="505" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PB1</text>
+<rect x="487" y="588" width="37" height="26" rx="6" fill="#dcfce7" stroke="#9ca3af"/>
+<text x="505" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PB0</text>
+<text x="545" y="552" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">T5</text>
+<rect x="526" y="560" width="37" height="26" rx="6" fill="#dbeafe" stroke="#9ca3af"/>
+<text x="544" y="578" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PC5</text>
+<rect x="526" y="588" width="37" height="26" rx="6" fill="#dcfce7" stroke="#9ca3af"/>
+<text x="544" y="606" font-size="11" fill="#111827" font-weight="normal" text-anchor="middle">PC4</text>
+<text x="425" y="636" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">top row: encoders · bottom row: entry sensors</text>
+<rect x="720" y="514" width="250" height="168" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="732" y="536" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">Each lane</text>
+<line x1="570" y1="580" x2="720" y2="580" stroke="#16a34a" stroke-width="3"/>
+<text x="645" y="573" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="middle">signal pins</text>
+<text x="732" y="560" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T0   encoder PC7 · entry sensor PC6</text>
+<text x="732" y="582" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T1   encoder PA9 · entry sensor PA8</text>
+<text x="732" y="604" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T2   encoder PB12 · entry sensor PB11</text>
+<text x="732" y="626" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T3   encoder PB10 · entry sensor PB2</text>
+<text x="732" y="648" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T4   encoder PB1 · entry sensor PB0</text>
+<text x="732" y="670" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T5   encoder PC5 · entry sensor PC4</text>
+<rect x="30" y="700" width="940" height="64" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
+<text x="42" y="724" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">On each toolhead board</text>
+<text x="42" y="746" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">Extruder sensor, before the extruder gears: PB5 + GND.   Toolhead sensor, after the gears: PB8 + GND.</text>
+<text x="30" y="804" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">Pull-up (^) and invert (!) are set in hardware.cfg, not by wiring. This board's entry sensors read high when empty,</text>
+<text x="30" y="822" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">so the installer writes ^! for them. Calibration step 2 finds which way round the selector endstop reads.</text>
+</svg>
