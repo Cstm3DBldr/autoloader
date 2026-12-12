@@ -2439,6 +2439,12 @@ class SASequences:
         # loss", which this was not.
         owner._unknown_announced.add(path)
 
+    # A pull out of the extruder that counts under PULL_STALL_FRACTION of
+    # PULL_STALL_WINDOW mm has stopped: the drive turns, the filament does not.
+    PULL_STALL_WINDOW   = 20.0
+    PULL_STALL_FRACTION = 0.2
+    PULL_RESEATS        = 2
+
     def _retract_past_extruder_sensor(self, gcmd, path, back):
         """Pull a formed tip out of the extruder until its sensor clears,
         then `back` mm further with the drive alone.
@@ -2459,6 +2465,10 @@ class SASequences:
         step  = owner.feed_step_size
         limit = 120.0
         pulled = 0.0
+        # Encoder mm from before a re-seat, which zeroes the count.
+        before = 0.0
+        reseats = 0
+        win_cmd, win_start = 0.0, 0.0
         cold = self._allow_cold_extrude(path)
         try:
             owner.gcode.run_script_from_command("M83")
@@ -2476,25 +2486,58 @@ class SASequences:
                 owner.gcode.run_script_from_command("M400")
                 pulled += step
                 owner.reactor.pause(owner.reactor.monotonic() + owner.sensor_delay)
+                win_cmd += step
+                if win_cmd < self.PULL_STALL_WINDOW:
+                    continue
+                counted = abs(enc.get_distance() - win_start)
+                if (counted < win_cmd * self.PULL_STALL_FRACTION
+                        and owner._extruder_sensor_active(path)):
+                    # Seen on T1, 2026-12-12: the filament stopped 3mm short
+                    # of clearing the sensor, the drive turned on for 68mm,
+                    # and a second unload freed it on its first pull, with
+                    # the gear seated again. Do that here, instead of
+                    # grinding the filament to the end of the pull.
+                    if reseats >= self.PULL_RESEATS:
+                        break
+                    reseats += 1
+                    gcmd.respond_info(
+                        "SA: Path %d's filament stopped moving %.0fmm into "
+                        "the pull, still on the extruder sensor. Seating the "
+                        "drive gear again and pushing 5mm forward, then "
+                        "pulling again (%d of %d)."
+                        % (path, pulled, reseats, self.PULL_RESEATS))
+                    before += enc.get_distance()
+                    motion.servo_disengage()
+                    motion.servo_engage(force_seat=True)
+                    motion.drive_move(5.0, speed=owner.feed_speed)
+                    motion._cancel_timeout(dn)   # drive_move re-armed it
+                    owner.gcode.run_script_from_command(
+                        "MANUAL_STEPPER STEPPER=%s ENABLE=1" % dn)
+                    # Seat and push first, zero second, as everywhere else.
+                    enc.set_direction(forward=False)
+                    enc.reset_distance()
+                    before += 5.0
+                win_cmd, win_start = 0.0, enc.get_distance()
         finally:
             self._restore_extrude_floor(cold)
             motion._arm_timeout(dn)
+        moved = before + enc.get_distance()
         if owner._extruder_sensor_active(path):
             gcmd.respond_info(
                 "SA: ERROR — extruder sensor path %d still reads filament after "
                 "%.0fmm of pull (encoder %.1fmm). The tip may be caught in the "
-                "gears." % (path, pulled, enc.get_distance()))
+                "gears." % (path, pulled, moved))
             return None
         if back > 0:
             gcmd.respond_info(
                 "SA: Extruder sensor cleared after %.0fmm (encoder %.1fmm); "
-                "back %.0fmm more." % (pulled, enc.get_distance(), back))
+                "back %.0fmm more." % (pulled, moved, back))
             motion.drive_move(-back, speed=owner.feed_speed)
         else:
             gcmd.respond_info(
                 "SA: Extruder sensor cleared after %.0fmm (encoder %.1fmm)."
-                % (pulled, enc.get_distance()))
-        return enc.get_distance()
+                % (pulled, moved))
+        return moved
 
     # ═══════════════════════════════════════════════════════════════════════════
     # Unload sequence
