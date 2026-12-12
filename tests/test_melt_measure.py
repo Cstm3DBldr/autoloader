@@ -140,6 +140,25 @@ cal._melt_ask(gcmd)
 cal._melt_respond(gcmd, "skip")
 check("skip", (st.saved, st.passed), ({}, True))
 
+# Page 12's way back to the gate reports whether it got there: an unload
+# that stops with the tip at the extruder sensor must not read as home.
+for stuck in (False, True):
+    ext = {'on': True}
+    owner = types.SimpleNamespace(
+        STATE_UNKNOWN="unknown", path_states=["partial"],
+        _suppress_unload_prompt=False,
+        _extruder_sensor_active=lambda p: ext['on'],
+        _toolhead_sensor_active=lambda p: False,
+        motion=types.SimpleNamespace(servo_disengage=lambda: None))
+
+    def unload(gcmd, path, stuck=stuck):
+        ext['on'] = stuck
+    owner.sequences = types.SimpleNamespace(do_unload=unload)
+    cal = object.__new__(sa_calibration.SACalibration)
+    cal.owner = owner
+    check("to the gate, stuck=%s" % stuck, cal._thg_to_gate(None, 0),
+          not stuck)
+
 if failures:
     print("\n".join("FAIL  " + f for f in failures))
     sys.exit(1)

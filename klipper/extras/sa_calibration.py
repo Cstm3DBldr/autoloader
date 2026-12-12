@@ -4410,7 +4410,7 @@ class SACalibration:
             % (c, c2, abs(c2 - c), (c + c2) / 2.0))
         c = (c + c2) / 2.0
 
-        self._thg_to_gate(gcmd, path)
+        home = self._thg_to_gate(gcmd, path)
 
         b = self._was(owner._toolhead_to_nozzle, path)
         gcmd.respond_info(
@@ -4433,14 +4433,17 @@ class SACalibration:
                     % (a, self._was(owner._sensor_to_gear, path))
                     + NL + "Between the sensors %.1fmm (was %.1f)"
                     % (c, self._was(owner._sensor_to_toolhead, path))
-                    + NL + "The filament is back at the gate."),
+                    + NL + ("The filament is back at the gate." if home else
+                            "The unload stopped short: run SA_UNLOAD "
+                            "TOOL=%d next." % path)),
             choices=[("SAVE", "yes", "primary"),
                      ("DON'T SAVE", "no", "secondary")])
 
     def _thg_to_gate(self, gcmd, path):
         """Take filament that stopped short of the toolhead sensor back to
         the gate, cold. It never reached the melt, so there is no tip to
-        form: the unload pulls it out of the gears and blasts it home."""
+        form: the unload pulls it out of the gears and blasts it home.
+        True when nothing is left at the extruder sensor afterwards."""
         owner = self.owner
         if (owner._extruder_sensor_active(path)
                 and not owner._toolhead_sensor_active(path)):
@@ -4452,6 +4455,9 @@ class SACalibration:
                 owner._suppress_unload_prompt = False
         else:
             owner.motion.servo_disengage()
+        # Seen on T1, 2026-12-12: the tip caught at the extruder sensor, the
+        # unload stopped, and the save question still said it was home.
+        return not owner._extruder_sensor_active(path)
 
     @staticmethod
     def _was(lst, path):
