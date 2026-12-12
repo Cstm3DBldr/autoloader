@@ -994,8 +994,11 @@ class SASequences:
         """Blast to the extruder sensor. Returns False on sensor miss.
 
         With a sensor endstop (motion.drive_to_sensor) the blast stops on the
-        sensor and reports its length against the calibrated one. Without
-        one: blast 98% of the calibrated length, then poll the approach.
+        sensor and reports its length against the calibrated one, and runs in
+        LOAD_BLAST_PIECE pieces with the encoder read after each, so a
+        filament that stops is ground by one piece and not by the rest of the
+        Bowden. Without one: blast 98% of the calibrated length, then poll the
+        approach.
         """
         owner = self.owner
         motion = owner.motion
@@ -1017,36 +1020,49 @@ class SASequences:
         # host was late for an instant. The drive has stopped, and the encoder
         # says how far it got, so the second try feeds only what is left.
         res = None
-        for last_try in (False, True):
-            start_enc = enc.get_distance()
-            # Park datum -> extruder sensor, as SA_CALIBRATE_BOWDEN measured
-            # it.
-            expected = target - start_enc
-            if expected <= 0 or owner._extruder_sensor_active(path):
+        stalled = False
+        start_enc = enc.get_distance()
+        # Park datum -> extruder sensor, as SA_CALIBRATE_BOWDEN measured it.
+        expected = target - start_enc
+        cap = target * 1.10 - start_enc
+        if expected > 0 and not owner._extruder_sensor_active(path):
+            gcmd.respond_info(
+                "SA: Blasting at %.0fmm/s until the extruder sensor "
+                "(calibrated %.1fmm, %.0fmm at most), checked every %.0fmm..."
+                % (blast_speed, expected, cap, self.LOAD_BLAST_PIECE))
+            fed = 0.0
+            for last_try in (False, True):
+                was = enc.get_distance()
+                try:
+                    out = self._watched_blast(path, cap - fed, blast_speed,
+                                              self.LOAD_BLAST_PIECE)
+                except Exception as e:
+                    # Catch anything, not only command_error: an exception
+                    # escaping a gcode handler shuts Klipper down, and the
+                    # polled approach is a safe fallback. A real shutdown
+                    # still goes up.
+                    if owner.printer.is_shutdown():
+                        raise
+                    logging.exception(
+                        "Autoloader: sensor-stopped blast failed on path %d",
+                        path)
+                    # res stays None, not False: the move may have failed
+                    # before it started, so the polled blast below runs from
+                    # wherever the filament actually is -- measured, not
+                    # assumed.
+                    gcmd.respond_info(
+                        "SA: WARNING — the sensor-stopped blast failed (%s). %s"
+                        % (e, "Finishing with the polled blast." if last_try
+                           else "Trying it once more."))
+                    # The drive has stopped, and the encoder says how far it
+                    # got, so the second try feeds only what is left.
+                    fed += max(0.0, enc.get_distance() - was)
+                    continue
+                if out is not None:
+                    outcome, got, _ = out
+                    res = (outcome == 'sensor', fed + got)
+                    stalled = outcome == 'jam'
                 break
-            cap = target * 1.10 - start_enc
-            try:
-                gcmd.respond_info(
-                    "SA: Blasting at %.0fmm/s until the extruder sensor "
-                    "(calibrated %.1fmm, %.0fmm at most)..."
-                    % (blast_speed, expected, cap))
-                res = motion.drive_to_sensor(path, cap, blast_speed)
-                break
-            except Exception as e:
-                # Catch anything, not only command_error: an exception
-                # escaping a gcode handler shuts Klipper down, and the polled
-                # approach is a safe fallback. A real shutdown still goes up.
-                if owner.printer.is_shutdown():
-                    raise
-                logging.exception(
-                    "Autoloader: sensor-stopped blast failed on path %d", path)
-                # res stays None, not False: the move may have failed before
-                # it started, so the polled blast below runs from wherever the
-                # filament actually is -- measured, not assumed.
-                gcmd.respond_info(
-                    "SA: WARNING — the sensor-stopped blast failed (%s). %s"
-                    % (e, "Finishing with the polled blast." if last_try
-                       else "Trying it once more."))
         if (from_unknown and not res
                 and not owner._extruder_sensor_active(path)):
             # No datum, so the polled blast below would be 98% of a Bowden
@@ -1060,7 +1076,11 @@ class SASequences:
                 "%d's position is unknown, so it will not blast blind. "
                 "SA_UNLOAD TOOL=%d brings it back to the gate." % (path, path))
             return False
-        if res and from_unknown:
+        if res and stalled:
+            gcmd.respond_info(
+                "SA: Blast stopped after %.1fmm: the filament stopped moving "
+                "(encoder %.1fmm)." % (res[1], enc.get_distance() - start_enc))
+        elif res and from_unknown:
             stopped, fed = res
             gcmd.respond_info(
                 "SA: Blast %s after %.1fmm, from an unknown position — so the "
@@ -1111,7 +1131,7 @@ class SASequences:
         slipped = False
         if res and not res[0] and not owner._extruder_sensor_active(path):
             seen = enc.get_distance() - start_enc
-            slipped = seen < res[1] * 0.9
+            slipped = stalled or seen < res[1] * 0.9
             if slipped and self._finish_slipped_blast(
                     gcmd, path, res[1], seen, cap - seen):
                 res = (True, res[1])
@@ -2960,10 +2980,16 @@ class SASequences:
     # Length of each piece of a watched blast: how far the drive can push
     # against a blockage in the tube before the encoder check catches it.
     WATCHED_BLAST_PIECE = 50.0
+    # The same for a load's blast, longer because each piece stops and starts
+    # the drive, and a load is through clear tube. On the Voron on 2026-12-11
+    # a light roll lifted out of its rollers 501mm into a load and stopped
+    # turning, and the one-piece blast ran the drive on for 983mm more over
+    # the same spot of filament.
+    LOAD_BLAST_PIECE = 300.0
 
-    def _watched_blast(self, path, budget, speed):
-        """A sensor-stopped blast in pieces, with the encoder checked after
-        each one.
+    def _watched_blast(self, path, budget, speed, piece_mm=None):
+        """A sensor-stopped blast in pieces of *piece_mm* (default
+        WATCHED_BLAST_PIECE), with the encoder checked after each one.
 
         Returns (outcome, fed_mm, seen_last_mm): outcome 'sensor' when the
         extruder sensor stopped it, 'jam' when the filament stopped following
@@ -2977,7 +3003,7 @@ class SASequences:
         while fed < budget - 0.5:
             if owner._extruder_sensor_active(path):
                 return 'sensor', fed, seen
-            piece  = min(self.WATCHED_BLAST_PIECE, budget - fed)
+            piece  = min(piece_mm or self.WATCHED_BLAST_PIECE, budget - fed)
             before = enc.get_distance()
             res = motion.drive_to_sensor(path, piece, speed)
             if res is None:
