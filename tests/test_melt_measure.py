@@ -23,7 +23,8 @@ def check(what, got, want):
         failures.append("%s: got %r, want %r" % (what, got, want))
 
 
-def setup(depth, active="extruder", grips=True, was=41.0):
+def setup(depth, active="extruder", grips=True, was=41.0, temp=25.0,
+          target=0.0, printing="standby"):
     """T0's filament *depth* mm past the toolhead sensor's clear edge.
     Returns (cal, owner, state)."""
     st = types.SimpleNamespace(depth=depth, gcode=[], said=[], saved={},
@@ -42,9 +43,12 @@ def setup(depth, active="extruder", grips=True, was=41.0):
         reactor=types.SimpleNamespace(monotonic=lambda: 0.,
                                       pause=lambda t: None),
         gcode=types.SimpleNamespace(run_script_from_command=run_script),
+        _print_state=lambda: printing,
         printer=types.SimpleNamespace(lookup_object=lambda n: (
             types.SimpleNamespace(get_extruder=lambda: types.SimpleNamespace(
-                get_name=lambda: active)))),
+                get_name=lambda: active)) if n == "toolhead" else
+            types.SimpleNamespace(get_heater=lambda: types.SimpleNamespace(
+                get_temp=lambda t: (temp, target))))),
         sequences=types.SimpleNamespace(
             _allow_cold_extrude=lambda p: "cold",
             _restore_extrude_floor=lambda t: st.gcode.append("floor back")))
@@ -110,6 +114,25 @@ pulls = sum(1 for g in st.gcode if g.startswith("G1 E-"))
 check("no grip: bounded", pulls, int(cal._MELT_MAX / cal._MELT_STEP))
 check("no grip: asks again", owner._cal_state, "sen_th_melt")
 check("no grip: says the latch", "latch" in st.prompts[-1], True)
+
+# Straight after an unload the nozzle is hot: no pull, and it says why.
+cal, owner, st, gcmd = setup(40.0, temp=95.0)
+cal._melt_ask(gcmd)
+check("hot: warned at the ask", "95" in st.prompts[-1], True)
+cal._melt_respond(gcmd, "measure")
+check("hot: no pull", any(g.startswith("G1") for g in st.gcode), False)
+check("hot: asks again", owner._cal_state, "sen_th_melt")
+check("hot: says why", "under 50" in st.prompts[-1], True)
+
+# A heater still on is turned off, but never in a print or a pause.
+cal, owner, st, gcmd = setup(40.0, target=220.0)
+cal._melt_ask(gcmd)
+check("heater off", "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0"
+      in st.gcode, True)
+cal, owner, st, gcmd = setup(40.0, target=220.0, printing="paused")
+cal._melt_ask(gcmd)
+check("paused: heater left alone",
+      any(g.startswith("SET_HEATER") for g in st.gcode), False)
 
 # Skipped: nothing saved, on to the pass screen.
 cal, owner, st, gcmd = setup(40.0)

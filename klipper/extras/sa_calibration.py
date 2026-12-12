@@ -634,6 +634,9 @@ class SACalibration:
                   "MEASURE says the sensor still reads filament after the "
                   "whole pull: the extruder is not gripping. Close its latch "
                   "and press MEASURE again.",
+                  "MEASURE says the nozzle is hot: straight after an unload "
+                  "it is near 100°C. Wait until it reads under 50°C, then "
+                  "feed the filament down again.",
                   "One head far off the others — the filament stopped on "
                   "something above the hotend, or that nozzle holds old "
                   "plastic higher up. Measure it again after a load and "
@@ -2010,6 +2013,19 @@ class SACalibration:
     _MELT_STEP  = 1.0    # mm per pull, as the edge hunts in SA_CALIBRATE_TOOLHEAD
     _MELT_MAX   = 150.0  # cap: no hotend is this deep
     _MELT_SPEED = 10.0   # mm/s
+    # Above this the filament does not stop at the melt, it goes into it.
+    # Straight after an unload the nozzle is still near 100°C.
+    _MELT_COLD_MAX = 50.0
+
+    def _melt_heat(self, path):
+        """(temperature, target) of this path's hotend, or (None, None)."""
+        owner = self.owner
+        try:
+            heater = owner.printer.lookup_object(
+                owner._extruder_names[path]).get_heater()
+            return heater.get_temp(owner.reactor.monotonic())
+        except Exception:
+            return None, None
 
     def _melt_release(self, path):
         """Extruder motor off, so its knob turns by hand."""
@@ -2026,6 +2042,18 @@ class SACalibration:
         d     = owner._cal_data
         path  = d['path']
         self._melt_release(path)
+        temp, target = self._melt_heat(path)
+        if target and owner._print_state() not in ('printing', 'paused'):
+            # Measured cold, so nothing heats it while the operator works.
+            owner.gcode.run_script_from_command(
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=0"
+                % owner._extruder_names[path])
+            gcmd.respond_info("SA CAL: T%d's heater turned off — this "
+                              "measurement is made cold." % path)
+        if note is None and temp is not None and temp > self._MELT_COLD_MAX:
+            note = ("The nozzle reads %.0f°C. Wait until it is under %.0f°C "
+                    "before feeding the filament down."
+                    % (temp, self._MELT_COLD_MAX))
         owner._cal_state = 'sen_th_melt'
         self._emit_ui_prompt(
             gcmd, self._ui_title() + " · ✓ sensors pass",
@@ -2058,6 +2086,14 @@ class SACalibration:
             return
         if v != 'measure':
             self._melt_ask(gcmd)
+            return
+        temp, _ = self._melt_heat(path)
+        if temp is not None and temp > self._MELT_COLD_MAX:
+            self._melt_ask(gcmd, note=(
+                "The nozzle reads %.0f°C. MEASURE needs it under %.0f°C, so "
+                "the filament stops at the melt instead of going into it. "
+                "Pull the filament out, wait, then feed it down again."
+                % (temp, self._MELT_COLD_MAX)))
             return
         if not owner._toolhead_sensor_active(path):
             self._melt_ask(gcmd, note=(
