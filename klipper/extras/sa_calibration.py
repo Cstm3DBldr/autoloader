@@ -271,10 +271,21 @@ class SACalibration:
     def show_guide_dialog(self, gcmd, page, total):
         """One resolved guide page (see guide_pages) as a dialog."""
         n = page['n']
-        lines = [page['title'], page['status']]
+        # Top to bottom on the web: the step, what it does, what to expect,
+        # what to watch for, then where it stands, just above its buttons.
+        # KlipperScreen keeps only the last prompt_text, so that last line
+        # has to stand on its own: the live status, or on a per-tool page
+        # the instruction to pick a tool. The touchscreen's own guide panel
+        # shows the whole page either way.
+        lines = [page['title'], page['hint']]
         for heading, items in ((self.SECT_EXPECT, page['expect']),
                                (self.SECT_WARN, page['warn'])):
             lines += self._section(heading, items).split(NL)
+        last = (page['status'] or '').strip()
+        if not last and page['grid']:
+            last = "Pick a tool below to run this step on it."
+        if last:
+            lines.append(last)
         buttons = [(b['label'], b['gcode']) for b in page['buttons']]
         for cell in page['grid'] or ():
             label = "T%d" % cell['tool']
@@ -294,8 +305,6 @@ class SACalibration:
         for line in lines:
             if line.strip():
                 r("// action:prompt_text %s" % line.strip())
-        # Last, because KlipperScreen shows only the last line of text.
-        r("// action:prompt_text %s" % page['hint'])
         for i in range(0, len(buttons), 3):
             r("// action:prompt_button_group_start")
             for label, gcode in buttons[i:i + 3]:

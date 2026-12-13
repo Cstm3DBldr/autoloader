@@ -7,7 +7,7 @@ minutes; calibration takes longer, and a guide walks you through it.
 
 | You need | |
 |---|---|
-| Printer | A Klipper toolchanger running [klipper-toolchanger](https://github.com/viesturz/klipper-toolchanger) (StealthChanger or similar) |
+| Printer | A Klipper toolchanger (StealthChanger or similar) running [KTC-Easy](https://github.com/jwellman80/klipper-toolchanger-easy) or [klipper-toolchanger](https://github.com/viesturz/klipper-toolchanger). See [Which toolchanger software](#which-toolchanger-software). |
 | Host software | Moonraker, plus Mainsail or Fluidd. MainsailOS has everything. |
 | Config sections | `[pause_resume]`, `[virtual_sdcard]` and `[respond]`. Mainsail's `mainsail.cfg` and Fluidd's `fluidd.cfg` include all three. |
 | Autoloader board | BTT MMB CAN V2.0, flashed with Klipper firmware |
@@ -56,8 +56,22 @@ probably work; the table is what has been tested.
 | MCU firmware | `v0.13.0-231..328` | main board, toolhead boards and the autoloader board |
 <!-- versions:end -->
 
-Do not update Klipper past this version, and do not press **Update all** in
-the Update Manager: klipper-toolchanger does not run on Klipper master yet.
+### Which toolchanger software
+
+Two versions of the toolchanger software are in use. The autoloader needs the
+same few things from either: the `T0`, `T1`, ... commands, each tool's
+extruder, and which tool is mounted.
+
+- **[KTC-Easy](https://github.com/jwellman80/klipper-toolchanger-easy)**
+  (klipper-toolchanger-easy) is the version the StealthChanger project
+  recommends, and the one the autoloader is moving to. It needs Klipper
+  0.13.0-707 or later. It provides what the autoloader uses, but the
+  autoloader has not been confirmed on it yet; that is next, and the table
+  above will change when it is.
+- **[klipper-toolchanger](https://github.com/viesturz/klipper-toolchanger)**
+  (viesturz) is the version the table above was confirmed on. It does not run
+  on Klipper newer than the version in the table, so with it, do not update
+  Klipper and do not press **Update all** in the Update Manager.
 
 ## Install
 
