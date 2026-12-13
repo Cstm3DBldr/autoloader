@@ -38,12 +38,17 @@ fine.
   plugs into M1 and the drive motor into M3. A motor that turns the wrong way
   is fixed in software at calibration step 1, so there is no need to swap its
   wires.
-- **Selector endstop.** STOP1, at the lane-0 end of the rail. Either switch
-  wiring works: calibration step 2 finds which way round it reads.
+- **Selector endstop.** STOP1. The switch rides on the selector carriage and
+  homes against the housing over lane 0. Either switch wiring works:
+  calibration step 2 finds which way round it reads.
 - **Servo.** MOT1.
-- **Lanes.** On the 2x7 header, each lane's encoder goes on the top row and
-  its entry sensor on the bottom row. Lane T0 is the column next to the 3.3V
-  and GND pins.
+- **Lanes.** Every encoder and entry sensor plugs into the 2x7 header, for
+  power and signal both. The header's first column is 3.3V (top) and GND
+  (bottom), and all twelve sensors share those two pins. Each lane's encoder
+  signal goes on the top row and its entry sensor signal on the bottom row.
+  Lane T0 is the column next to the 3.3V and GND pins. The build this was
+  proven on uses Binky encoders, which read the wheel with a TCRT5000 optical
+  sensor, at 3.3V.
 - **Toolhead sensors.** On each toolhead's own board: the extruder sensor
   before the extruder gears and the toolhead sensor after them. The build this
   was proven on uses a BTT EBB36 per toolhead, with the sensors on PB5 and PB8.
@@ -56,9 +61,15 @@ fine.
 ## 3. Flash the autoloader board
 
 The board runs Klipper firmware, with Katapult as its bootloader so later
-updates go over CAN. The settings below are this board's: an STM32G0B1 with an
-8 MHz crystal and CAN on PD0/PD1. Use your bus's CAN speed where it says
-1000000.
+updates go over CAN. The community CAN bus guide covers this board, with
+pictures of each screen:
+[Esoterical's CAN bus guide: BTT MMB CAN v2.0](https://canbus.esoterical.online/toolhead_flashing/common_hardware/BigTreeTech%20MMB%20CAN%20v2.0/README.html).
+Set up the printer's CAN network first, as its
+[Getting Started](https://canbus.esoterical.online/Getting_Started.html) page
+describes.
+
+The settings below are this board's: an STM32G0B1 with an 8 MHz crystal and
+CAN on PD0/PD1. Use your bus's CAN speed where it says 1000000.
 
 ### Katapult, once, over USB
 
@@ -86,9 +97,9 @@ make -C ~/katapult clean
 make -C ~/katapult
 ```
 
-Connect the board to the printer's computer by USB. Hold **BOOT**, press and
-release **RESET**, then release **BOOT**. The board is now waiting to be
-flashed:
+Fit the jumper on the **VUSB** pins so the board can run on USB power, and
+connect it to the printer's computer by USB. Hold **BOOT**, press and release
+**RESET**, then release **BOOT**. The board is now waiting to be flashed:
 
 ```
 lsusb
@@ -97,10 +108,11 @@ lsusb
 A line with `0483:df11` and `DFU` means it is ready. Flash it:
 
 ```
-make -C ~/katapult flash FLASH_DEVICE=0483:df11
+sudo dfu-util -R -a 0 -s 0x08000000:mass-erase:force:leave -D ~/katapult/out/katapult.bin -d 0483:df11
 ```
 
-Unplug the USB cable and connect the board to the CAN bus.
+Unplug the USB cable, take the VUSB jumper off, and connect the board to the
+CAN bus.
 
 ### Klipper, over CAN
 
@@ -135,11 +147,37 @@ python3 ~/katapult/scripts/flashtool.py -i can0 -q
 ```
 
 It lists each board waiting in Katapult as `UUID: 1a2b3c4d5e6f, Application:
-Katapult`. Note the autoloader's UUID, then flash Klipper to it:
+Katapult`. Note the autoloader's UUID. Stop Klipper, then flash Klipper to the
+board:
+
+```
+sudo service klipper stop
+```
+
 
 ```
 python3 ~/katapult/scripts/flashtool.py -i can0 -u 1a2b3c4d5e6f -f ~/klipper/out/klipper.bin
 ```
+
+```
+sudo service klipper start
+```
+
+Run the query again: the same UUID now shows `Application: Klipper`.
+
+```
+python3 ~/katapult/scripts/flashtool.py -i can0 -q
+```
+
+### Over USB instead
+
+The board can also run over USB, with no CAN wiring. Build Klipper as above
+but choose **USB (on PA11/PA12)** as the communication interface and
+**No bootloader** as the bootloader offset, and flash it in DFU mode the same
+way as Katapult, with `~/klipper/out/klipper.bin` in place of
+`~/katapult/out/katapult.bin`. The installer asks CAN or USB; for USB it wants
+the board's path from `ls /dev/serial/by-id/`. CAN is what this was built and
+tested on.
 
 ## 4. Install the software
 

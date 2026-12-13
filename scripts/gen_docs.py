@@ -385,7 +385,7 @@ def wiring_svg(board):
     servo = single("pwm", k["PIN_SERVO"])
     ext_pin, th_pin = top["EXTRUDER_SENSOR_PIN"], top["TOOLHEAD_SENSOR_PIN"]
 
-    W, H = 1000, 860
+    W, H = 1000, 900
     BLUE, GREEN, ORANGE, RED, INK, MUTED, LINE = (
         "#2563eb", "#16a34a", "#d97706", "#dc2626", "#111827", "#4b5563", "#9ca3af")
     o = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" '
@@ -434,7 +434,7 @@ def wiring_svg(board):
         (310, BLUE, "%s + EZ5160 Pro" % drv, "4-wire motor cable", "Drive motor",
          "the one drive gear every lane shares"),
         (390, GREEN, "%s (%s)" % (stop, k["PIN_SELECTOR_STOP"]), "%s + GND" % k["PIN_SELECTOR_STOP"],
-         "Selector endstop", "a switch at the lane-0 end of the rail"),
+         "Selector endstop", "on the selector; homes against the housing over lane 0"),
         (470, ORANGE, "%s (%s)" % (servo, k["PIN_SERVO"]), "%s · GND · 5 V" % k["PIN_SERVO"],
          "Engage servo", "presses the drive gear onto a lane"),
     ]
@@ -458,17 +458,21 @@ def wiring_svg(board):
             text(HX + i * CW + CW // 2 - 1, HY + r * CH + 18, row[i], 11, anchor="middle")
     text(BX + BW // 2, HY + 2 * CH + 20, "top row: encoders · bottom row: entry sensors",
          12, MUTED, anchor="middle")
+    text(BX + BW // 2, HY + 2 * CH + 38, "first column: power for all twelve",
+         12, MUTED, anchor="middle")
 
     # One line per lane, beside the header.
     LY = 540
-    box(DX, LY - 26, DW, 36 + 22 * len(enc))
+    box(DX, LY - 26, DW, 58 + 22 * len(enc))
     text(DX + 12, LY - 4, "Each lane", 15, weight="bold")
-    wire(BX + BW, DX, LY + 40, GREEN, "signal pins")
+    wire(BX + BW, DX, LY + 40, GREEN, "power + signal")
     for i, (e, s) in enumerate(zip(enc, ent)):
         text(DX + 12, LY + 20 + i * 22, "T%d   encoder %s · entry sensor %s" % (i, e, s), 13)
+    text(DX + 12, LY + 20 + len(enc) * 22, "All twelve: %s + %s from the header" % (hdr_top[0], hdr_bot[0]),
+         12, MUTED)
 
     # Each toolhead board.
-    TY = 700
+    TY = 740
     box(30, TY, DX + DW - 30, 64)
     text(42, TY + 24, "On each toolhead board (the installer's defaults are for a BTT EBB36)",
          15, weight="bold")
