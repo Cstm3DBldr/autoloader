@@ -470,7 +470,8 @@ def wiring_svg(board):
     # Each toolhead board.
     TY = 700
     box(30, TY, DX + DW - 30, 64)
-    text(42, TY + 24, "On each toolhead board", 15, weight="bold")
+    text(42, TY + 24, "On each toolhead board (the installer's defaults are for a BTT EBB36)",
+         15, weight="bold")
     text(42, TY + 46, "Extruder sensor, before the extruder gears: %s + GND.   "
                       "Toolhead sensor, after the gears: %s + GND." % (ext_pin, th_pin), 13)
 

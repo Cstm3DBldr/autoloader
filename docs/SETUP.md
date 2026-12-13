@@ -45,8 +45,10 @@ fine.
   its entry sensor on the bottom row. Lane T0 is the column next to the 3.3V
   and GND pins.
 - **Toolhead sensors.** On each toolhead's own board: the extruder sensor
-  before the extruder gears and the toolhead sensor after them. PB5 and PB8
-  are the installer's defaults; it asks, so other pins and boards work too.
+  before the extruder gears and the toolhead sensor after them. The build this
+  was proven on uses a BTT EBB36 per toolhead, with the sensors on PB5 and PB8.
+  Those are the installer's defaults; it asks, so other pins and boards work
+  too.
 - **CAN.** Power and the CAN bus come from the printer. The board's CAN speed
   must match the rest of the bus. If the autoloader board is at the end of the
   bus, fit its terminal-resistor jumper.

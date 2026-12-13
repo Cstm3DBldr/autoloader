@@ -90,7 +90,7 @@
 <text x="732" y="648" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T4   encoder PB1 · entry sensor PB0</text>
 <text x="732" y="670" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">T5   encoder PC5 · entry sensor PC4</text>
 <rect x="30" y="700" width="940" height="64" rx="6" fill="#f3f4f6" stroke="#9ca3af"/>
-<text x="42" y="724" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">On each toolhead board</text>
+<text x="42" y="724" font-size="15" fill="#111827" font-weight="bold" text-anchor="start">On each toolhead board (the installer's defaults are for a BTT EBB36)</text>
 <text x="42" y="746" font-size="13" fill="#111827" font-weight="normal" text-anchor="start">Extruder sensor, before the extruder gears: PB5 + GND.   Toolhead sensor, after the gears: PB8 + GND.</text>
 <text x="30" y="804" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">Pull-up (^) and invert (!) are set in hardware.cfg, not by wiring. This board's entry sensors read high when empty,</text>
 <text x="30" y="822" font-size="12" fill="#4b5563" font-weight="normal" text-anchor="start">so the installer writes ^! for them. Calibration step 2 finds which way round the selector endstop reads.</text>
