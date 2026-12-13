@@ -89,6 +89,37 @@ building:
   forming, a ram-and-stamp sequence, and an extruder current boost during the
   fill.
 
+## Tool map and failover
+
+A print can use a different toolhead than the one its G-code names, and a roll
+that runs out mid-print can hand the print to another toolhead instead of
+pausing. The idea comes from the Map / Failover page in
+[tool_feeder](https://github.com/broncosis/tool_feeder).
+
+- **Map:** `T1` in the G-code prints with toolhead 3, for a file sliced
+  before the rolls were moved.
+- **Failover to a free toolhead:** when a path runs out and another toolhead
+  holds the same filament, the print carries on with that one. The new head
+  heats to the print temperature, the toolchanger switches, and the print goes
+  on. The empty path waits for its new roll as it does today.
+- **The printer offers the backup.** It knows every path's profile, so any
+  toolhead loaded with the same material and color qualifies, without being
+  set by hand. A head holding anything else is never used.
+- **With a splitter,** the same map names a second channel on the same
+  toolhead: the auto-refill below.
+- **A Map / Failover page** for each tool, and an overview of the whole map,
+  on the touchscreen and the web panel, reachable during a print.
+
+To settle before building:
+
+- The `T<n>` commands belong to klipper-toolchanger, which this project does
+  not modify. Mapping needs a hook both toolchanger forks support, or a
+  wrapper the installer adds without editing their files.
+- No backup, or the backup is empty too: pause with a dialog, as today. A
+  failover never fails a print.
+- The map resets at the end of every print, so one print's failover does not
+  carry into the next.
+
 ## More than one channel per toolhead
 
 Several channels joined by a splitter after their encoders, so each keeps its
